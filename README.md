@@ -91,6 +91,13 @@ reports as near however large the `rootMargin`. glint watches the nearest
 **clipping ancestor** instead. Elements with no layout box at all are detected
 from their zero-area geometry and start the clock immediately.
 
+Proximity is always measured against the viewport, even when you configure a
+custom `root`. One consequence is worth knowing: content inside a scrolling
+panel that is itself on screen will reveal at the ceiling if the reader never
+scrolls that panel. That is the deliberate trade — a sidebar or drawer nobody
+opens is the classic way content goes permanently invisible. Set `timeout: 0`
+to opt out.
+
 ## Accessibility
 
 - `prefers-reduced-motion: reduce` is respected **by default**.

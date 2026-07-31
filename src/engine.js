@@ -258,16 +258,24 @@ export function createEngine(userOptions = {}, resolvePreset) {
    * by its ancestors' overflow, so such an element never reports as
    * intersecting no matter how large a rootMargin it is given. The ancestor,
    * which is on screen, does.
+   *
+   * Always against the viewport, never against a configured `root`. "Has the
+   * reader got near this?" is a viewport question: for content inside a
+   * scrolling panel the thing to ask about is the panel. Using the custom root
+   * here would also be unobservable — the clipping ancestor of an element in a
+   * scroll container is usually that container, and IntersectionObserver
+   * ignores a target that is not a descendant of its root, so the callback
+   * would never fire and the ceiling would never arm.
    */
-  function proximityObserver(rootEl) {
-    let observer = proximity.get(rootEl ?? null);
+  function proximityObserver() {
+    let observer = proximity.get(null);
     if (!observer) {
       observer = new IntersectionObserver(onNear, {
-        root: rootEl,
+        root: null,
         rootMargin: '100% 0px 100% 0px',
         threshold: 0,
       });
-      proximity.set(rootEl ?? null, observer);
+      proximity.set(null, observer);
     }
     return observer;
   }
@@ -465,7 +473,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
         animated,
         statics,
         observer: mainObserver(options, rootEl),
-        proximity: proximityObserver(rootEl),
+        proximity: proximityObserver(),
         proximityTarget: clipAncestorOf(el) ?? el,
         group: staggerGroupOf(el),
         // Measured synchronously, rather than inferred from the observer's
@@ -523,8 +531,20 @@ export function createEngine(userOptions = {}, resolvePreset) {
       doc,
       'focusin',
       (event) => {
-        const el = event.target?.closest?.(`[${STATE}="pending"]`);
-        if (el && owned.has(el)) reveal(el, { instant: true });
+        // The composed path, not the target. A focusin from inside a shadow
+        // root arrives retargeted to the host, so `closest()` on the target
+        // walks the wrong tree and finds nothing — leaving focus sitting on
+        // something invisible, which is the one thing this listener exists to
+        // prevent.
+        const path =
+          typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+        for (const node of path) {
+          if (node?.nodeType !== 1) continue;
+          if (owned.has(node) && node.getAttribute(STATE) === 'pending') {
+            reveal(node, { instant: true });
+            return;
+          }
+        }
       },
       true,
     );
