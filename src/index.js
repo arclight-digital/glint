@@ -1,0 +1,102 @@
+/**
+ * @arclux/glint — core entry.
+ *
+ * Fade and slide presets, reveal-on-enter. Import `@arclux/glint/full` instead
+ * if you want scale, blur, flip, rotate and wipe.
+ *
+ *   import { init } from '@arclux/glint';
+ *   import '@arclux/glint/glint.css';   // optional
+ *
+ *   init();
+ */
+
+import { createEngine } from './engine.js';
+import { resolveCorePreset } from './presets.js';
+
+export { DEFAULTS } from './options.js';
+export { EASINGS, spring } from './easing.js';
+export { corePresets, coreAliases } from './presets.js';
+export { supportsCssTier } from './engine.js';
+
+/**
+ * Reveal everything matching `selector`, right now, with no animation. Used
+ * as the failure path, and exported because it is occasionally what you want
+ * from a test or an error boundary.
+ *
+ * @param {ParentNode} [scope]
+ * @param {string} [selector]
+ */
+export function revealAll(scope = document, selector = '[data-reveal]') {
+  for (const el of scope.querySelectorAll(selector)) {
+    el.setAttribute('data-glint-state', 'revealed');
+    el.style.removeProperty('opacity');
+    el.style.removeProperty('transform');
+    el.style.removeProperty('filter');
+    el.style.removeProperty('clip-path');
+  }
+  document.documentElement?.removeAttribute('data-glint-arm');
+}
+
+/**
+ * Start revealing.
+ *
+ * Safe to call before or after hydration, and safe to call twice — an element
+ * already owned by a running instance is left alone.
+ *
+ * If anything in here throws, every candidate element is revealed and the
+ * error is re-reported to the console rather than swallowed. A broken glint
+ * must degrade to no glint, not to a blank page.
+ *
+ * @param {Partial<import('../types/index.d.ts').GlintOptions>} [options]
+ * @returns {import('../types/index.d.ts').GlintController}
+ */
+export function init(options = {}) {
+  return start(options, resolveCorePreset);
+}
+
+/** @internal shared by the core and full entries. */
+export function start(options, resolvePreset) {
+  try {
+    const engine = createEngine(options, resolvePreset);
+    engine.start();
+    return engine;
+  } catch (error) {
+    try {
+      revealAll(options.document ?? document, options.selector);
+    } catch {
+      /* nothing further to try */
+    }
+    console.error('[glint] init failed; all content revealed.', error);
+    return {
+      start() {},
+      refresh() {},
+      reveal() {},
+      revealAll() {},
+      destroy() {},
+      elements: [],
+    };
+  }
+}
+
+/**
+ * An inline `<head>` script that removes the first-frame flash.
+ *
+ * Drop the returned string into a `<script>` in the document head, above the
+ * stylesheet. It arms the pre-hide rule in `glint.css` — and sets a timer to
+ * disarm it. If glint never loads, if the bundle 404s, if the script throws on
+ * a browser you did not test, the attribute comes off by itself and the page
+ * is readable. That expiry is the whole point; do not hand-roll this without
+ * one.
+ *
+ * @param {number} [timeout=3000] ms before the pre-hide releases itself
+ * @returns {string} JavaScript source, safe to inline
+ */
+export function armSnippet(timeout = 3000) {
+  return (
+    `(function(d){var e=d.documentElement;` +
+    `if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;` +
+    `e.setAttribute('data-glint-arm','');` +
+    `setTimeout(function(){e.removeAttribute('data-glint-arm')},${Number(timeout) || 3000})` +
+    `})(document)`
+  );
+}

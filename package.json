@@ -1,0 +1,78 @@
+{
+  "name": "@arclux/glint",
+  "version": "0.1.0",
+  "description": "Scroll reveal that cannot hide your content. Zero dependencies, reduced-motion by default, CSS scroll-driven animation as an enhancement tier.",
+  "type": "module",
+  "main": "src/index.js",
+  "module": "src/index.js",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./full": {
+      "types": "./types/full.d.ts",
+      "default": "./src/full.js"
+    },
+    "./auto": {
+      "types": "./types/auto.d.ts",
+      "default": "./src/auto.js"
+    },
+    "./element": {
+      "types": "./types/element.d.ts",
+      "default": "./src/element.js"
+    },
+    "./easing": {
+      "types": "./types/easing.d.ts",
+      "default": "./src/easing.js"
+    },
+    "./presets": {
+      "types": "./types/presets.d.ts",
+      "default": "./src/presets.js"
+    },
+    "./presets/full": {
+      "types": "./types/presets-full.d.ts",
+      "default": "./src/presets-full.js"
+    },
+    "./styles": {
+      "types": "./types/styles.d.ts",
+      "default": "./src/styles.js"
+    },
+    "./glint.css": "./src/glint.css"
+  },
+  "files": [
+    "src/",
+    "types/"
+  ],
+  "sideEffects": [
+    "./src/auto.js",
+    "./src/element.js"
+  ],
+  "scripts": {
+    "preview": "npx vite --open example.html",
+    "test": "echo 'Run from the repo root: pnpm test'"
+  },
+  "license": "MIT",
+  "keywords": [
+    "scroll",
+    "reveal",
+    "animation",
+    "intersection-observer",
+    "scroll-driven-animations",
+    "waapi",
+    "arclight"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/arclight-digital/arc-ui",
+    "directory": "packages/glint"
+  },
+  "homepage": "https://arcui.dev",
+  "bugs": {
+    "url": "https://github.com/arclight-digital/arc-ui/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

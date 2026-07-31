@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>glint — demo</title>
+    <link rel="stylesheet" href="./src/glint.css" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: rgb(10, 10, 15);
+        --card: rgb(17, 17, 22);
+        --line: rgb(34, 34, 41);
+        --text: rgb(232, 232, 236);
+        --muted: rgb(150, 152, 162);
+        --accent: rgb(120, 170, 255);
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          16px/1.6 ui-sans-serif,
+          system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 46rem;
+        margin-inline: auto;
+        padding: 12vh 1.5rem 40vh;
+      }
+      section {
+        margin-block: 22vh;
+      }
+      h1 {
+        font-size: clamp(2rem, 6vw, 3.25rem);
+        line-height: 1.1;
+        margin: 0 0 0.5em;
+      }
+      h2 {
+        font-size: 1.35rem;
+        margin: 0 0 1rem;
+      }
+      p {
+        color: var(--muted);
+        margin: 0 0 1rem;
+      }
+      code {
+        font-family: ui-monospace, monospace;
+        font-size: 0.9em;
+        color: var(--accent);
+      }
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 0.75rem;
+      }
+      li.card,
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 1rem 1.25rem;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+        gap: 0.75rem;
+      }
+      .clipped {
+        height: 60px;
+        overflow: hidden;
+        border: 1px dashed var(--line);
+        border-radius: 12px;
+      }
+      .clipped > div {
+        margin-top: 300px;
+      }
+      .controls {
+        position: fixed;
+        inset-block-start: 1rem;
+        inset-inline-end: 1rem;
+        display: flex;
+        gap: 0.5rem;
+        z-index: 10;
+      }
+      button {
+        font: inherit;
+        background: var(--card);
+        color: var(--text);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 0.4rem 0.75rem;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="controls">
+      <button id="toggle">toggle data-reveal-disabled</button>
+      <button id="again">reload</button>
+    </div>
+
+    <main>
+      <section>
+        <h1 data-reveal="fade-up">glint</h1>
+        <p data-reveal="fade-up" data-reveal-delay="120">
+          Scroll. Then scroll back up — nothing replays, because
+          <code>once</code> means once.
+        </p>
+        <p data-reveal="fade-up" data-reveal-delay="240">
+          Turn on reduced motion in your OS and reload: everything is simply
+          there.
+        </p>
+      </section>
+
+      <section>
+        <h2 data-reveal="fade-up">Direction is named for where it comes from</h2>
+        <div class="row">
+          <div class="card" data-reveal="fade-from-left">from left</div>
+          <div class="card" data-reveal="fade-from-right">from right</div>
+          <div class="card" data-reveal="fade-from-above">from above</div>
+          <div class="card" data-reveal="fade-from-below">from below</div>
+        </div>
+      </section>
+
+      <section>
+        <h2 data-reveal="fade-up">Stagger is per arrival, not per index</h2>
+        <ul data-reveal-stagger="70">
+          <li class="card" data-reveal="fade-up">one</li>
+          <li class="card" data-reveal="fade-up">two</li>
+          <li class="card" data-reveal="fade-up">three</li>
+          <li class="card" data-reveal="fade-up">four</li>
+          <li class="card" data-reveal="fade-up">five</li>
+          <li class="card" data-reveal="fade-up">six</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2 data-reveal="fade-up">The full set</h2>
+        <div class="row">
+          <div class="card" data-reveal="zoom-in">zoom-in</div>
+          <div class="card" data-reveal="blur-in">blur-in</div>
+          <div class="card" data-reveal="rise-from-below">rise</div>
+          <div class="card" data-reveal="flip-from-below">flip</div>
+          <div class="card" data-reveal="rotate-in">rotate-in</div>
+          <div class="card" data-reveal="wipe-from-below">wipe</div>
+        </div>
+      </section>
+
+      <section>
+        <h2 data-reveal="fade-up">A spring, sampled into <code>linear()</code></h2>
+        <div class="row" id="springs">
+          <div class="card" data-reveal="fade-from-below">springy</div>
+          <div class="card" data-reveal="fade-from-below">springy</div>
+          <div class="card" data-reveal="fade-from-below">springy</div>
+        </div>
+      </section>
+
+      <section>
+        <h2 data-reveal="fade-up">Content that can never intersect</h2>
+        <p>
+          The card below sits 300px down inside a 60px
+          <code>overflow: hidden</code> box, so it will never enter the
+          viewport. It appears anyway, once the timeout ceiling fires.
+        </p>
+        <div class="clipped">
+          <div><span class="card" data-reveal="fade">you can see me</span></div>
+        </div>
+      </section>
+
+      <section>
+        <h2 data-reveal="fade-up">And the wrapper element</h2>
+        <arc-reveal preset="fade-from-below" delay="80">
+          <div class="card">&lt;arc-reveal&gt;</div>
+        </arc-reveal>
+      </section>
+    </main>
+
+    <script type="module">
+      import { init, spring } from './src/full.js';
+      import './src/element.js';
+
+      const bouncy = spring({ stiffness: 220, damping: 16 });
+      for (const el of document.querySelectorAll('#springs [data-reveal]')) {
+        el.style.setProperty('--reveal-easing', bouncy.easing);
+        el.dataset.revealEasing = bouncy.easing;
+        el.dataset.revealDuration = String(bouncy.duration);
+        el.dataset.revealDistance = '40px';
+      }
+
+      init({ timeout: 2000 });
+
+      const root = document.documentElement;
+      document.getElementById('toggle').addEventListener('click', () => {
+        root.toggleAttribute('data-reveal-disabled');
+      });
+      document.getElementById('again').addEventListener('click', () => {
+        location.reload();
+      });
+    </script>
+  </body>
+</html>

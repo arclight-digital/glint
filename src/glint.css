@@ -1,0 +1,167 @@
+/**
+ * @arclux/glint
+ *
+ * This stylesheet is optional. Without it the JS tier still works; with it you
+ * get the CSS tier for free in browsers that have scroll-driven animations,
+ * plus the print guarantee and the optional pre-hide.
+ *
+ * What it deliberately does NOT do is hide anything unconditionally. Every
+ * hidden state in here is inside a block that also guarantees the reveal.
+ */
+
+:root {
+  /* Motion comes from the ARC UI token tree when it is loaded. The literals
+     are the same values, spelled out so glint works standalone. */
+  --reveal-duration: var(--duration-enter, 500ms);
+  --reveal-easing: var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  --reveal-distance: 24px;
+  --reveal-delay: 0ms;
+  --reveal-stagger: 0ms;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+ * Tier 1 — CSS scroll-driven animation.
+ *
+ * Applies only to elements the JS tier has not claimed (`[data-glint-engine]`
+ * is stamped on those the moment JS takes ownership), so the two never fight.
+ *
+ * Safe to hide in here, in a way it is not safe to hide in a plain rule: this
+ * block only exists in engines that support `animation-timeline`, and in those
+ * engines the reveal is the browser's job, not a script's. If the animation's
+ * timeline turns out to be inactive — the element is not in a scroll container
+ * the timeline can attach to — the animation does not apply at all and the
+ * element renders in its normal, revealed state.
+ * ────────────────────────────────────────────────────────────────────────── */
+@supports (animation-timeline: view()) {
+  @media not (prefers-reduced-motion: reduce) {
+    :root:not([data-reveal-disabled]) [data-reveal]:not([data-glint-engine]) {
+      animation: glint-fade linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 30%;
+      animation-delay: var(--reveal-delay, 0ms);
+    }
+
+    :root:not([data-reveal-disabled]) {
+      [data-reveal='fade-from-below']:not([data-glint-engine]),
+      [data-reveal='fade-up']:not([data-glint-engine]) {
+        animation-name: glint-from-below;
+      }
+      [data-reveal='fade-from-above']:not([data-glint-engine]),
+      [data-reveal='fade-down']:not([data-glint-engine]) {
+        animation-name: glint-from-above;
+      }
+      [data-reveal='fade-from-left']:not([data-glint-engine]),
+      [data-reveal='fade-left']:not([data-glint-engine]) {
+        animation-name: glint-from-left;
+      }
+      [data-reveal='fade-from-right']:not([data-glint-engine]),
+      [data-reveal='fade-right']:not([data-glint-engine]) {
+        animation-name: glint-from-right;
+      }
+      [data-reveal='fade-from-start']:not([data-glint-engine]),
+      [data-reveal='fade-start']:not([data-glint-engine]) {
+        animation-name: glint-from-start;
+      }
+      [data-reveal='fade-from-end']:not([data-glint-engine]),
+      [data-reveal='fade-end']:not([data-glint-engine]) {
+        animation-name: glint-from-end;
+      }
+    }
+  }
+}
+
+@keyframes glint-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes glint-from-below {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--reveal-distance), 0);
+  }
+}
+@keyframes glint-from-above {
+  from {
+    opacity: 0;
+    transform: translate3d(0, calc(-1 * var(--reveal-distance)), 0);
+  }
+}
+@keyframes glint-from-left {
+  from {
+    opacity: 0;
+    transform: translate3d(calc(-1 * var(--reveal-distance)), 0, 0);
+  }
+}
+@keyframes glint-from-right {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--reveal-distance), 0, 0);
+  }
+}
+
+/* The logical pair. `start` is left in LTR and right in RTL — one declaration,
+   both directions, per the v3 logical-properties rule. */
+@keyframes glint-from-start {
+  from {
+    opacity: 0;
+    transform: translate3d(calc(-1 * var(--reveal-distance)), 0, 0);
+  }
+}
+@keyframes glint-from-end {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--reveal-distance), 0, 0);
+  }
+}
+:root:dir(rtl) [data-reveal='fade-from-start']:not([data-glint-engine]),
+:root:dir(rtl) [data-reveal='fade-start']:not([data-glint-engine]) {
+  animation-name: glint-from-end;
+}
+:root:dir(rtl) [data-reveal='fade-from-end']:not([data-glint-engine]),
+:root:dir(rtl) [data-reveal='fade-end']:not([data-glint-engine]) {
+  animation-name: glint-from-start;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+ * Tier 0 guarantees.
+ * ────────────────────────────────────────────────────────────────────────── */
+
+/* Printing is not scrolling. Nothing on paper should be mid-entrance. */
+@media print {
+  [data-reveal] {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    clip-path: none !important;
+  }
+}
+
+/* The kill switch, for a consumer with its own motion-preference UI. */
+:root[data-reveal-disabled] [data-reveal] {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+  clip-path: none !important;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+ * Optional pre-hide.
+ *
+ * The default flow accepts one frame of visible-then-hidden, because the
+ * alternative — shipping a hidden state the stylesheet cannot itself undo — is
+ * how a page ends up permanently blank when a script 404s.
+ *
+ * If you want the flash gone, `armSnippet()` gives you a one-line inline
+ * script for the <head> that sets this attribute and, crucially, sets a timer
+ * to remove it again. The hidden state below therefore has a hard expiry
+ * whether or not glint ever loads.
+ * ────────────────────────────────────────────────────────────────────────── */
+@media not (prefers-reduced-motion: reduce) {
+  :root[data-glint-arm]:not([data-reveal-disabled])
+    [data-reveal]:not([data-glint-state='revealed']) {
+    opacity: 0;
+  }
+}
