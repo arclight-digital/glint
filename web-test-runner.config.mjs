@@ -6,7 +6,9 @@ import { playwrightLauncher } from '@web/test-runner-playwright';
 const products = (process.env.ENGINES ?? 'chromium').split(',');
 
 export default {
-  files: ['test/**/*.test.js'],
+  /* Not `test/**` — `test/emulated/` needs a browser context configured
+     differently and runs from its own config. */
+  files: ['test/*.test.js'],
   nodeResolve: true,
   browsers: products.map((product) => playwrightLauncher({ product })),
 

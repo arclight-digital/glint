@@ -265,13 +265,19 @@ content with no hydration step.
 ## Development
 
 ```bash
-pnpm test                                  # chromium
-ENGINES=chromium,webkit,firefox pnpm test  # all three
-pnpm preview                               # demo page
+pnpm test         # chromium
+pnpm test:motion  # under an emulated prefers-reduced-motion: reduce
+pnpm test:all     # both, across chromium, webkit and firefox
+pnpm preview      # demo page
 ```
 
 Cross-engine coverage matters here: the three engines sit in three different
 support tiers for scroll-driven CSS, which is why the layering exists.
+
+`test:motion` runs in a browser context that genuinely reports reduced motion,
+rather than stubbing `matchMedia`. A stub proves the branch behaves; it cannot
+prove glint asks the question, or that the stylesheet guards its own hidden
+states. Those tests fail without the emulation, which is the point of them.
 
 ## License
 

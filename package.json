@@ -51,7 +51,8 @@
   ],
   "scripts": {
     "test": "web-test-runner",
-    "test:all": "ENGINES=chromium,webkit,firefox web-test-runner",
+    "test:motion": "web-test-runner --config web-test-runner.reduced-motion.config.mjs",
+    "test:all": "ENGINES=chromium,webkit,firefox pnpm run test && ENGINES=chromium,webkit,firefox pnpm run test:motion",
     "lint": "eslint 'src/**/*.js' 'test/**/*.js'",
     "format": "prettier --write 'src/**/*.{js,css}' 'test/**/*.js' '*.{md,mjs,js}'",
     "format:check": "prettier --check 'src/**/*.{js,css}' 'test/**/*.js' '*.{md,mjs,js}'",
