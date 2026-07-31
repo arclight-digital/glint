@@ -69,7 +69,7 @@ describe('glint / reduced motion, emulated', () => {
     const el = host.firstElementChild;
     track(init());
 
-    expect(el.getAttribute('data-glint-engine')).to.equal('js');
+    expect(el.hasAttribute('data-glint-engine'), 'claimed by the JS tier').to.equal(true);
   });
 
   it('armSnippet declines to arm the pre-hide', () => {

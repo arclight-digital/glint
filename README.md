@@ -58,6 +58,12 @@ The JS engine stamps `data-glint-engine` on what it claims, and every CSS-tier
 rule is `:not([data-glint-engine], [data-glint-state='revealed'])`, so the two
 never fight.
 
+The stamp's value identifies the instance that made the claim, so a second
+`init()` can tell a claim held by a running engine from one left behind by a
+destroyed one — the second is adopted rather than avoided, which is what stops
+DOM restored from a framework's cache staying hidden forever. Only its presence
+is ever styled on; treat the value as opaque.
+
 Hiding inside `@supports (animation-timeline: view())` is safe where hiding in a
 plain rule is not: that block only exists in engines that perform the reveal
 themselves. If the timeline is inactive, the animation does not apply and the
@@ -82,6 +88,9 @@ Each row is a test.
 | Anchor link into mid-page   | on-screen elements appear, no cascade |
 | Two `init()` calls          | second claims nothing already owned   |
 | Unknown preset name         | revealed, not hidden; warns once      |
+| Soft navigation away        | pending elements released, not leaked |
+| Cached DOM restored         | stamp from a dead engine is adopted   |
+| `arm()` with no glint after | pre-hide expires, page readable       |
 
 The fourth row is the one that produces permanently invisible content
 elsewhere. Arming a timeout at observe time would force-reveal a whole long
@@ -235,10 +244,13 @@ The server renders the finished content. There is nothing to reconcile.
 
 ### Soft navigation
 
-Frameworks that swap the document without a reload need glint torn down and
-started again, because the instance holds observers against nodes that are
-about to be discarded. `init()` is idempotent and `destroy()` reveals whatever
-is still pending, so the pairing is safe in either order.
+Frameworks that swap the document without a reload replace the nodes glint is
+observing. Pending elements that leave the document are released automatically
+— on the next `refresh()`, or straight away with `observeMutations: true` — so
+a missing teardown is no longer a leak. Tearing down explicitly is still
+better: `destroy()` settles the outgoing page in one pass instead of leaving it
+to the sweep, and for a framework that caches DOM it is required (see Turbo
+below). `init()` is idempotent, so the pairing is safe in either order.
 
 Astro view transitions — `astro:page-load` covers the first load as well as
 every swap, so this is the whole integration:
@@ -251,16 +263,51 @@ document.addEventListener('astro:before-swap', () => glint?.destroy());
 document.addEventListener('astro:page-load', () => (glint = init()));
 ```
 
-Turbo is the same shape on `turbo:before-render` / `turbo:load`. htmx replaces
-fragments rather than the document, so it needs no teardown — call
-`glint.refresh()` on `htmx:afterSwap`, or pass `observeMutations: true` and
-let it claim inserted content on its own.
+Turbo is the same shape but hangs off a different pair of events, and the
+choice is not cosmetic:
 
-One asymmetry to plan for: `armSnippet()` runs once, on the full page load.
-A soft navigation does not re-run it, so the pre-hide covers the entry page
-only and later pages take the first-frame flash. Content swapped in below the
-fold is usually off screen when it paints, which is why this reads as
-acceptable rather than broken — but it is not the same guarantee.
+```js
+document.addEventListener('turbo:before-cache', () => glint?.destroy());
+document.addEventListener('turbo:before-render', () => arm());
+document.addEventListener('turbo:load', () => (glint = init()));
+```
+
+**`turbo:before-cache`, not `turbo:before-render`.** Turbo caches a clone of
+the page for back-navigation, and it takes that snapshot before it renders the
+next page. Destroy any later and the snapshot preserves whatever was pending at
+the time — inline `opacity: 0`, `data-glint-state="pending"` and a
+`data-glint-engine` stamp belonging to an instance that no longer exists.
+Restoring that copy is survivable: a fresh `init()` recognises the stamp as
+dead, adopts the element and reveals it on schedule. But it is a reveal the
+reader has already seen, on content that was finished when it was cached.
+Destroying first means the snapshot is of a settled page, and the restored copy
+is plain visible content with nothing to redo.
+
+htmx replaces fragments rather than the document, so it needs no teardown —
+call `glint.refresh()` on `htmx:afterSwap`, or pass `observeMutations: true`
+and let it claim inserted content on its own.
+
+`armSnippet()` runs once, on the full page load, so a soft navigation would
+otherwise leave the entry page flash-free and every page after it not. `arm()`
+is the runtime half — call it immediately before the swap and the content the
+router parses next is hidden before it paints:
+
+```js
+import { init, arm } from '@arclux/glint';
+
+let glint;
+document.addEventListener('astro:before-swap', () => {
+  arm();
+  glint?.destroy();
+});
+document.addEventListener('astro:page-load', () => (glint = init()));
+```
+
+`refresh()` and `init()` both disarm once the JS tier has taken the hidden
+state over, so nothing has to remember to. And `arm()` keeps the same
+self-expiry as the snippet: if the navigation is abandoned, or glint is
+destroyed and never restarted, the pre-hide releases on its own. Nothing that
+hides content is allowed to depend on a later call arriving.
 
 ### The first-frame flash
 
@@ -291,7 +338,7 @@ ESM only, types shipped, side-effect-free except `init()`.
 
 | Entry                     | Contents                                |
 | ------------------------- | --------------------------------------- |
-| `@arclux/glint`           | `init()`, fade and slide presets        |
+| `@arclux/glint`           | `init()`, `arm()`, fade and slide       |
 | `@arclux/glint/full`      | every preset                            |
 | `@arclux/glint/auto`      | auto-init on DOM ready, `window.glint`  |
 | `@arclux/glint/element`   | registers `<arc-reveal>`                |

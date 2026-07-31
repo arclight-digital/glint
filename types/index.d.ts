@@ -135,3 +135,4 @@ export declare function init(options?: GlintOptions): GlintController;
 export declare function revealAll(scope?: ParentNode, selector?: string): void;
 export declare function supportsCssTier(): boolean;
 export declare function armSnippet(timeout?: number): string;
+export declare function arm(timeout?: number, doc?: Document): void;

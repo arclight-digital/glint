@@ -90,15 +90,57 @@ export function start(options, resolvePreset) {
   }
 }
 
+/** Per-document expiry timers, so re-arming replaces rather than stacks. */
+const armTimers = new WeakMap();
+
+/**
+ * Arm the pre-hide again, at runtime.
+ *
+ * `armSnippet()` covers the first paint of a full page load and cannot cover
+ * anything else: it runs once, and a soft navigation never re-runs it. Without
+ * this, an Astro or Turbo site gets a flash-free entry page and a first-frame
+ * flash on every page after it.
+ *
+ * Call it immediately before the swap, and the content the router parses next
+ * is hidden before it paints. The next `refresh()` — or the `init()` on the
+ * new page — disarms it once the JS tier has taken the hidden state over.
+ *
+ * The self-expiry is kept for the same reason the snippet has one: nothing
+ * that hides content is allowed to depend on a later call arriving. If the
+ * navigation is abandoned, or glint is destroyed and never restarted, the
+ * attribute comes off on its own and the page is readable.
+ *
+ * @param {number} [timeout=3000] ms before the pre-hide releases itself
+ * @param {Document} [doc]
+ */
+export function arm(timeout = 3000, doc = document) {
+  const root = doc?.documentElement;
+  if (!root) return;
+  const win = doc.defaultView ?? window;
+  // Same question the snippet asks. Reduced motion reveals instantly, so
+  // there is no entrance to hide the first frame of.
+  if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+
+  root.setAttribute('data-glint-arm', '');
+  clearTimeout(armTimers.get(root));
+  armTimers.set(
+    root,
+    setTimeout(() => root.removeAttribute('data-glint-arm'), Number(timeout) || 3000),
+  );
+}
+
 /**
  * An inline `<head>` script that removes the first-frame flash.
  *
  * Drop the returned string into a `<script>` in the document head, above the
- * stylesheet. It arms the pre-hide rule in `glint.css` — and sets a timer to
- * disarm it. If glint never loads, if the bundle 404s, if the script throws on
- * a browser you did not test, the attribute comes off by itself and the page
- * is readable. That expiry is the whole point; do not hand-roll this without
- * one.
+ * stylesheet — or as the first child of `<body>`, which is equally correct and
+ * reachable from a page whose head belongs to a shared layout. It arms the
+ * pre-hide rule in `glint.css` — and sets a timer to disarm it. If glint never
+ * loads, if the bundle 404s, if the script throws on a browser you did not
+ * test, the attribute comes off by itself and the page is readable. That
+ * expiry is the whole point; do not hand-roll this without one.
+ *
+ * It runs once, on a full page load. Use `arm()` to cover soft navigations.
  *
  * @param {number} [timeout=3000] ms before the pre-hide releases itself
  * @returns {string} JavaScript source, safe to inline

@@ -12,7 +12,7 @@ export { DEFAULTS } from './options.js';
 export { EASINGS, spring } from './easing.js';
 export { fullPresets, fullAliases } from './presets-full.js';
 export { supportsCssTier } from './engine.js';
-export { armSnippet, revealAll } from './index.js';
+export { arm, armSnippet, revealAll } from './index.js';
 
 /**
  * @param {Partial<import('../types/index.d.ts').GlintOptions>} [options]

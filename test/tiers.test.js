@@ -26,7 +26,7 @@ describe('glint / tier handover', () => {
     } else {
       // No scroll-driven CSS to hand off to, so it degrades to a plain
       // reveal rather than to nothing at all.
-      expect(el.getAttribute('data-glint-engine')).to.equal('js');
+      expect(el.hasAttribute('data-glint-engine'), 'claimed by the JS tier').to.equal(true);
     }
   });
 
@@ -34,7 +34,7 @@ describe('glint / tier handover', () => {
     const host = mount('<div data-reveal="fade" data-reveal-mode="scrub"></div>');
     const el = host.firstElementChild;
     track(init({ engine: 'js' }));
-    expect(el.getAttribute('data-glint-engine')).to.equal('js');
+    expect(el.hasAttribute('data-glint-engine'), 'claimed by the JS tier').to.equal(true);
   });
 
   it('falls back to the JS tier when engine:css has nothing to fall back on', () => {
@@ -145,7 +145,7 @@ describe('glint / bookkeeping', () => {
     // Not a timing assertion — just that every element in a large batch is
     // accounted for, since the two-pass claim reorders when writes happen.
     const all = [...host.querySelectorAll('[data-reveal]')];
-    expect(all.every((el) => el.getAttribute('data-glint-engine') === 'js')).to.equal(true);
+    expect(all.every((el) => el.hasAttribute('data-glint-engine'))).to.equal(true);
     const claimed = controller.elements;
     expect(claimed.length + all.filter((el) => isRevealed(el)).length).to.equal(150);
   });

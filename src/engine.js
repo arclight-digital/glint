@@ -28,6 +28,27 @@ const NATURAL = {
   'clip-path': 'inset(0 0 0 0)',
 };
 
+/**
+ * Every live engine registers its stamp here, so that `data-glint-engine` can
+ * be read as two different things: a stamp whose owner is in this set belongs
+ * to a running instance and is off limits, and one whose owner is absent is a
+ * corpse left by an instance that has since been destroyed.
+ *
+ * The distinction matters because frameworks cache DOM. Turbo snapshots the
+ * page before it renders the next one and restores that copy on a back
+ * navigation — stamp, `data-glint-state="pending"`, inline `opacity: 0` and
+ * all. Without this the restored element looks owned, every later `init()`
+ * steps around it, and nothing is left alive to un-hide it.
+ */
+const LIVE = new Set();
+
+/* A per-load token, so that two copies of glint on one page (a duplicated
+   install, a vendored build alongside a bundled one) cannot mistake each
+   other's stamps for their own dead ones. The `js-` prefix is kept so that
+   `[data-glint-engine^="js"]` still selects what it always did. */
+const TOKEN = Math.random().toString(36).slice(2, 8);
+let engineSeq = 0;
+
 /** True when the browser can run the CSS tier on its own. */
 export function supportsCssTier() {
   return (
@@ -66,6 +87,10 @@ export function createEngine(userOptions = {}, resolvePreset) {
   const pending = new Set();
   /** @type {Set<() => void>} */
   const teardown = new Set();
+
+  /** This instance's stamp. Registered live for as long as it is running. */
+  const stamp = `js-${TOKEN}-${++engineSeq}`;
+  LIVE.add(stamp);
 
   const cssTier = supportsCssTier();
   let motionQuery = null;
@@ -219,6 +244,46 @@ export function createEngine(userOptions = {}, resolvePreset) {
         revealNow(el);
       }
       pending.delete(el);
+    }
+  }
+
+  /**
+   * Let go of an element entirely: reveal it, stop observing it, drop the
+   * strong reference. Unlike `reveal`, this unobserves even in `mode: repeat`,
+   * because the caller has established there is nothing left to repeat for.
+   */
+  function release(el) {
+    pending.delete(el);
+    const record = records.get(el);
+    if (!record) return;
+    if (record.state !== 'revealed') {
+      record.state = 'revealed';
+      revealNow(el);
+    }
+    clearTimeout(record.timer);
+    record.timer = null;
+    record.observer?.unobserve(el);
+    unwatchProximity(el, record);
+  }
+
+  /**
+   * Drop pending elements that have left the document.
+   *
+   * A soft navigation removes the old page's DOM without telling anyone. The
+   * elements it takes with it are still in `pending` and still observed, and
+   * IntersectionObserver holds its targets strongly — so without this they
+   * accumulate for the lifetime of the tab, one page's worth per navigation.
+   * The forced-reveal ceiling does not catch them either: it arms on
+   * proximity, and a detached element's observer never fires again.
+   *
+   * They are revealed rather than merely dropped. A router that re-attaches
+   * the same node later must not find it holding an inline `opacity: 0` that
+   * nothing is left to remove.
+   */
+  function dropDetached() {
+    if (!pending.size) return;
+    for (const el of [...pending]) {
+      if (!el.isConnected) release(el);
     }
   }
 
@@ -439,9 +504,13 @@ export function createEngine(userOptions = {}, resolvePreset) {
    */
   function plan(el) {
     if (destroyed || owned.has(el)) return null;
-    // Owned by another engine instance. init() is idempotent, and two inits
-    // must not both hide the same element.
-    if (el.hasAttribute(ENGINE)) return null;
+    if (el.hasAttribute(ENGINE)) {
+      // Owned by another *running* engine. init() is idempotent, and two
+      // inits must not both hide the same element.
+      if (LIVE.has(el.getAttribute(ENGINE))) return null;
+      // Owned by nothing at all: adopt it rather than stepping around it.
+      adoptOrphan(el);
+    }
     // Something already revealed it — a previous init, or a bfcache restore
     // that brought the attribute back with the DOM. Do not re-hide it.
     if (el.getAttribute(STATE) === 'revealed') return { el, settled: true };
@@ -491,7 +560,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
   function commit(planned) {
     const { el, settled, record } = planned;
     owned.add(el);
-    el.setAttribute(ENGINE, 'js');
+    el.setAttribute(ENGINE, stamp);
 
     if (settled) {
       records.set(el, { state: 'revealed', options: DEFAULTS, hidden: {} });
@@ -586,6 +655,23 @@ export function createEngine(userOptions = {}, resolvePreset) {
 
   /* ── public surface ────────────────────────────────────────────────────── */
 
+  /**
+   * Normalise an element stamped by an engine that no longer exists, so that
+   * it can be claimed as if it were fresh.
+   *
+   * The inline properties go too, not just the attributes: the dead instance
+   * may have been mid-reveal with a different preset, and a leftover `filter`
+   * or `clip-path` this instance never set is one it would never think to
+   * clear. An element already marked revealed is left alone — it is visible,
+   * and the check below will settle it.
+   */
+  function adoptOrphan(el) {
+    el.removeAttribute(ENGINE);
+    if (el.getAttribute(STATE) === 'revealed') return;
+    el.removeAttribute(STATE);
+    for (const prop of Object.keys(NATURAL)) el.style.removeProperty(prop);
+  }
+
   /** Last resort for a single element: strip anything that could hide it. */
   function rescue(el) {
     try {
@@ -598,6 +684,9 @@ export function createEngine(userOptions = {}, resolvePreset) {
 
   function refresh(within) {
     if (destroyed) return;
+    // Claiming new content is exactly when old content tends to have just
+    // been swapped out, so this is the natural place to sweep.
+    dropDetached();
     const scope = within ?? doc;
     const found = scope.querySelectorAll(globals.selector ?? DEFAULTS.selector);
 
@@ -618,11 +707,19 @@ export function createEngine(userOptions = {}, resolvePreset) {
         rescue(result.el);
       }
     }
+
+    // Whatever armed the pre-hide — `armSnippet()` on a full load, `arm()`
+    // before a soft navigation — has done its job: from here the JS tier owns
+    // the hidden state. Disarming here rather than in `start()` is what lets a
+    // long-lived engine cover a swap it was never restarted for.
+    if (root.hasAttribute(ARM)) root.removeAttribute(ARM);
   }
 
   function observeMutations() {
     const observer = new MutationObserver((mutations) => {
+      let removed = false;
       for (const mutation of mutations) {
+        if (mutation.removedNodes.length) removed = true;
         for (const node of mutation.addedNodes) {
           if (node.nodeType !== 1) continue;
           if (node.matches?.(globals.selector ?? DEFAULTS.selector)) {
@@ -632,6 +729,10 @@ export function createEngine(userOptions = {}, resolvePreset) {
           refresh(node);
         }
       }
+      // A removal with nothing added alongside it — a router tearing the old
+      // page down before fetching the next one — reaches no `refresh`, so it
+      // needs sweeping here.
+      if (removed) dropDetached();
     });
     observer.observe(doc.body ?? doc, { childList: true, subtree: true });
     teardown.add(() => observer.disconnect());
@@ -639,6 +740,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
 
   function destroy() {
     destroyed = true;
+    LIVE.delete(stamp);
     for (const observer of observers.values()) observer.disconnect();
     for (const observer of proximity.values()) observer.disconnect();
     observers.clear();
@@ -649,16 +751,19 @@ export function createEngine(userOptions = {}, resolvePreset) {
     // Hand the elements back. They keep `data-glint-state="revealed"`, which
     // is what stops the CSS tier from picking them up and animating something
     // that is already on screen.
-    for (const el of doc.querySelectorAll(`[${ENGINE}]`)) el.removeAttribute(ENGINE);
+    //
+    // Only this instance's own stamps: a sibling engine that is still running
+    // needs its claims left intact, or the CSS tier picks up elements it is
+    // holding hidden and animates them out from under it.
+    for (const el of doc.querySelectorAll(`[${ENGINE}="${stamp}"]`)) {
+      el.removeAttribute(ENGINE);
+    }
   }
 
   function start() {
     installListeners();
     refresh();
     initialScan = false;
-    // Whatever armed the pre-hide (see `armSnippet` in index.js) has done its
-    // job: from here the JS tier owns the hidden state.
-    root.removeAttribute(ARM);
     if (globals.observeMutations) observeMutations();
   }
 

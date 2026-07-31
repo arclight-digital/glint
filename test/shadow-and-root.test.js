@@ -32,7 +32,7 @@ describe('glint / shadow DOM', () => {
     const controller = track(init());
 
     controller.refresh(shadow);
-    expect(el.getAttribute('data-glint-engine')).to.equal('js');
+    expect(el.hasAttribute('data-glint-engine'), 'claimed by the JS tier').to.equal(true);
     await settled(el);
     expect(opacityOf(el)).to.equal('1');
   });

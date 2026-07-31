@@ -52,7 +52,12 @@ describe('glint / revealing', () => {
   it('stamps the element so the CSS tier stands down', () => {
     const host = mount('<div data-reveal="fade"></div>');
     track(init());
-    expect(host.firstElementChild.getAttribute('data-glint-engine')).to.equal('js');
+    // The stamp identifies *which* instance claimed the element, so the value
+    // is an id rather than a constant. The CSS tier only tests for presence,
+    // and the `js-` prefix keeps `[data-glint-engine^="js"]` working.
+    const engine = host.firstElementChild.getAttribute('data-glint-engine');
+    expect(engine).to.be.a('string');
+    expect(engine.startsWith('js')).to.equal(true);
   });
 
   it('leaves no inline styles behind once revealed', async () => {
@@ -201,6 +206,99 @@ describe('glint / failure modes', () => {
     track(init());
     expect(isRevealed(el)).to.equal(true);
     expect(opacityOf(el)).to.equal('1');
+  });
+
+  it('lets go of pending elements that a soft navigation removed', async () => {
+    const host = mount(`${TALL}<div data-reveal="fade">below</div>${TAIL}`);
+    const glint = track(init({ observeMutations: true }));
+    const el = host.querySelector('[data-reveal]');
+    await waitFor(() => el.style.opacity === '0', 1000, 'hidden state');
+    // Assertions here are on booleans, never on `glint.elements` itself: a
+    // failing chai assertion serialises its subject, and pretty-printing an
+    // array of DOM nodes is slow enough to hang the runner instead of
+    // reporting the regression.
+    expect(glint.elements.includes(el), 'pending before the swap').to.equal(true);
+
+    // What a client router does: replace the subtree, tell glint nothing.
+    host.innerHTML = `${TALL}<div data-reveal="fade">page two</div>${TAIL}`;
+
+    await waitFor(() => !glint.elements.includes(el), 1000, 'detached element released');
+    // Held strongly, it would survive every navigation for the life of the tab.
+    expect(
+      glint.elements.some((e) => !e.isConnected),
+      'nothing detached still pending',
+    ).to.equal(false);
+    // Released means revealed: a router that re-attaches this node must not
+    // find an inline opacity nothing is left to remove.
+    expect(el.style.opacity).to.equal('');
+    expect(stateOf(el)).to.equal('revealed');
+  });
+
+  it('sweeps detached elements on refresh() when mutations are not observed', async () => {
+    const host = mount(`${TALL}<div data-reveal="fade">below</div>${TAIL}`);
+    const glint = track(init());
+    const el = host.querySelector('[data-reveal]');
+    await waitFor(() => el.style.opacity === '0', 1000, 'hidden state');
+
+    host.innerHTML = `${TALL}<div data-reveal="fade">page two</div>${TAIL}`;
+    expect(glint.elements.includes(el), 'nothing has told glint yet').to.equal(true);
+
+    glint.refresh();
+    expect(glint.elements.includes(el), 'released by refresh()').to.equal(false);
+  });
+
+  it('adopts an element stamped by an engine that no longer exists', async () => {
+    // The swap happens on an inner node, not on the mounted host: `mount`
+    // remembers the host it returned, and replacing that would leave the
+    // replacement — 450vh of spacers — in the document for every later test.
+    const host = mount(`<div id="page">${TALL}<div data-reveal="fade">below</div>${TAIL}</div>`);
+    const page = host.querySelector('#page');
+    const first = init();
+    const el = host.querySelector('[data-reveal]');
+    await waitFor(() => el.style.opacity === '0', 1000, 'hidden state');
+
+    // Exactly what Turbo restores from its cache: a clone captured while the
+    // element was pending, carrying the stamp of an engine that is by then
+    // gone. Cloning before destroy() is the whole point — destroy() would
+    // have cleaned the original.
+    const cached = page.cloneNode(true);
+    first.destroy();
+    page.replaceWith(cached);
+    const restored = cached.querySelector('[data-reveal]');
+    const deadStamp = restored.getAttribute('data-glint-engine');
+    expect(deadStamp, 'stamp survived the clone').to.be.a('string');
+    expect(restored.style.opacity, 'hidden state survived the clone').to.equal('0');
+
+    // A fresh engine must claim it rather than step around it. Before this,
+    // the dead stamp read as "owned by someone else" and the element was
+    // skipped for good — hidden, with nothing left alive to reveal it.
+    const second = track(init());
+    expect(restored.getAttribute('data-glint-engine'), 'restamped by the live engine').not.to.equal(
+      deadStamp,
+    );
+    expect(second.elements.includes(restored), 'owned and pending again').to.equal(true);
+
+    // Still below the fold, so it waits to be scrolled to like anything else.
+    scrollTo(restored);
+    await settled(restored);
+    expect(opacityOf(restored)).to.equal('1');
+  });
+
+  it('leaves a still-running engine its claims when another is destroyed', async () => {
+    const host = mount(`${TALL}<div data-reveal="fade" id="a"></div>${TAIL}`);
+    const el = host.querySelector('#a');
+    const live = track(init());
+    await waitFor(() => el.style.opacity === '0', 1000, 'hidden state');
+    const stamp = el.getAttribute('data-glint-engine');
+
+    // A second engine over the same document claims nothing already owned,
+    // and tearing it down must not strip the first engine's stamps — the CSS
+    // tier would then animate an element the first engine is holding hidden.
+    const other = init();
+    other.destroy();
+
+    expect(el.getAttribute('data-glint-engine'), 'stamp intact').to.equal(stamp);
+    expect(live.elements.includes(el), 'still owned and pending').to.equal(true);
   });
 
   it('reveals everything on beforeprint', async () => {
