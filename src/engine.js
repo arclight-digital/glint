@@ -53,8 +53,17 @@ export function createEngine(userOptions = {}, resolvePreset) {
   const proximity = new Map();
   /** @type {WeakMap<Element, Record<string, any>>} */
   const records = new WeakMap();
+  /**
+   * Ownership is held weakly. A strong set of every element ever claimed
+   * would pin the whole DOM for the lifetime of the page — which on a
+   * long-lived SPA that mounts and unmounts revealed content is a leak of
+   * everything it has ever shown. Only elements still *pending* are held
+   * strongly, because those are the ones `revealAll` has to be able to
+   * reach, and each one leaves the set the moment it is revealed.
+   */
+  const owned = new WeakSet();
   /** @type {Set<Element>} */
-  const claimed = new Set();
+  const pending = new Set();
   /** @type {Set<() => void>} */
   const teardown = new Set();
 
@@ -177,6 +186,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
     const record = records.get(el);
     if (!record || record.state === 'revealed') return;
     record.state = 'revealed';
+    pending.delete(el);
     clearTimeout(record.timer);
     record.timer = null;
 
@@ -194,6 +204,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
     const record = records.get(el);
     if (!record || record.state !== 'revealed' || !shouldAnimate()) return;
     record.state = 'pending';
+    pending.add(el);
     record.animation?.cancel();
     record.animation = null;
     applyHidden(el, record.hidden);
@@ -201,12 +212,13 @@ export function createEngine(userOptions = {}, resolvePreset) {
   }
 
   function revealAll() {
-    for (const el of claimed) {
+    for (const el of [...pending]) {
       const record = records.get(el);
       if (record && record.state !== 'revealed') {
         record.state = 'revealed';
         revealNow(el);
       }
+      pending.delete(el);
     }
   }
 
@@ -288,8 +300,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
     return null;
   }
 
-  function watchProximity(el, observer) {
-    const target = clipAncestorOf(el) ?? el;
+  function watchProximity(el, observer, target) {
     let group = watching.get(target);
     if (!group) {
       group = new Set();
@@ -297,7 +308,6 @@ export function createEngine(userOptions = {}, resolvePreset) {
       observer.observe(target);
     }
     group.add(el);
-    return target;
   }
 
   function unwatchProximity(el, record) {
@@ -409,30 +419,31 @@ export function createEngine(userOptions = {}, resolvePreset) {
     return options.mode === 'scrub' && cssTier ? 'css' : 'js';
   }
 
-  function claim(el) {
-    if (destroyed || claimed.has(el)) return;
+  /**
+   * Claiming is split in two because it would otherwise thrash layout.
+   *
+   * Working out what to do with an element reads style and geometry;
+   * acting on it writes attributes and inline styles. Interleaving those
+   * per element forces the browser to recompute layout once per element —
+   * on a page with a couple of hundred reveals, that is a couple of
+   * hundred synchronous reflows before the first frame. So `plan` reads
+   * for everything first, and only then does `commit` write.
+   */
+  function plan(el) {
+    if (destroyed || owned.has(el)) return null;
     // Owned by another engine instance. init() is idempotent, and two inits
     // must not both hide the same element.
-    if (el.hasAttribute(ENGINE)) return;
+    if (el.hasAttribute(ENGINE)) return null;
     // Something already revealed it — a previous init, or a bfcache restore
     // that brought the attribute back with the DOM. Do not re-hide it.
-    if (el.getAttribute(STATE) === 'revealed') {
-      claimed.add(el);
-      records.set(el, { state: 'revealed', options: DEFAULTS, hidden: {} });
-      return;
-    }
+    if (el.getAttribute(STATE) === 'revealed') return { el, settled: true };
 
     const options = resolveOptions(el, globals);
-    if (engineFor(options) === 'css') return;
+    if (engineFor(options) === 'css') return null;
 
     const preset = resolvePreset(options.preset);
-    if (!preset) {
-      // An unknown preset must not mean an invisible element.
-      el.setAttribute(ENGINE, 'js');
-      el.setAttribute(STATE, 'revealed');
-      claimed.add(el);
-      return;
-    }
+    // An unknown preset must not mean an invisible element.
+    if (!preset) return { el, settled: true };
 
     const hidden = preset({ distance: options.distance, dir: options.dir });
     const animated = {};
@@ -443,45 +454,58 @@ export function createEngine(userOptions = {}, resolvePreset) {
     }
 
     const rootEl = rootFor(options);
-    const observer = mainObserver(options, rootEl);
-    const near = proximityObserver(rootEl);
 
-    const record = {
-      state: 'pending',
-      options,
-      hidden,
-      animated,
-      statics,
-      observer,
-      proximity: near,
-      proximityTarget: null,
-      group: staggerGroupOf(el),
-      // Measured synchronously, rather than inferred from the observer's
-      // first callback. The callback is a frame or more away, and anything
-      // scrolled to in that window would otherwise be mistaken for content
-      // that was on screen when the page loaded.
-      onScreenAtInit: initialScan && onScreen(el),
-      seen: false,
-      timer: null,
-      animation: null,
+    return {
+      el,
+      settled: false,
+      record: {
+        state: 'pending',
+        options,
+        hidden,
+        animated,
+        statics,
+        observer: mainObserver(options, rootEl),
+        proximity: proximityObserver(rootEl),
+        proximityTarget: clipAncestorOf(el) ?? el,
+        group: staggerGroupOf(el),
+        // Measured synchronously, rather than inferred from the observer's
+        // first callback. The callback is a frame or more away, and anything
+        // scrolled to in that window would otherwise be mistaken for content
+        // that was on screen when the page loaded.
+        onScreenAtInit: initialScan && onScreen(el),
+        seen: false,
+        timer: null,
+        animation: null,
+      },
     };
-    records.set(el, record);
-    claimed.add(el);
+  }
 
+  function commit(planned) {
+    const { el, settled, record } = planned;
+    owned.add(el);
     el.setAttribute(ENGINE, 'js');
+
+    if (settled) {
+      records.set(el, { state: 'revealed', options: DEFAULTS, hidden: {} });
+      el.setAttribute(STATE, 'revealed');
+      return;
+    }
+
+    records.set(el, record);
     el.setAttribute(STATE, 'pending');
 
     if (!shouldAnimate()) {
       // Reduced motion, or the kill switch. The element is claimed so the CSS
       // tier stays off it, and then immediately settled. It is never hidden.
-      revealNow(el);
       record.state = 'revealed';
+      revealNow(el);
       return;
     }
 
-    applyHidden(el, hidden);
-    observer.observe(el);
-    record.proximityTarget = watchProximity(el, near);
+    pending.add(el);
+    applyHidden(el, record.hidden);
+    record.observer.observe(el);
+    watchProximity(el, record.proximity, record.proximityTarget);
   }
 
   /* ── global listeners ──────────────────────────────────────────────────── */
@@ -500,7 +524,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
       'focusin',
       (event) => {
         const el = event.target?.closest?.(`[${STATE}="pending"]`);
-        if (el && claimed.has(el)) reveal(el, { instant: true });
+        if (el && owned.has(el)) reveal(el, { instant: true });
       },
       true,
     );
@@ -513,6 +537,19 @@ export function createEngine(userOptions = {}, resolvePreset) {
       const onPrint = (event) => event.matches && revealAll();
       print.addEventListener?.('change', onPrint);
       teardown.add(() => print.removeEventListener?.('change', onPrint));
+    }
+
+    // The kill switch is a live control, not a startup flag. Without this it
+    // would only be consulted when an element next reveals — so anything
+    // already hidden would stay hidden until it happened to be scrolled to,
+    // unless glint.css was loaded to override it. Someone toggling a motion
+    // preference expects the page to settle immediately.
+    if (typeof MutationObserver === 'function') {
+      const kill = new MutationObserver(() => {
+        if (isDisabled()) revealAll();
+      });
+      kill.observe(root, { attributes: true, attributeFilter: [DISABLED] });
+      teardown.add(() => kill.disconnect());
     }
 
     // bfcache. The DOM comes back exactly as it left, `data-glint-state` and
@@ -529,24 +566,36 @@ export function createEngine(userOptions = {}, resolvePreset) {
 
   /* ── public surface ────────────────────────────────────────────────────── */
 
+  /** Last resort for a single element: strip anything that could hide it. */
+  function rescue(el) {
+    try {
+      el.setAttribute(STATE, 'revealed');
+      for (const prop of Object.keys(NATURAL)) el.style.removeProperty(prop);
+    } catch {
+      /* nothing further to try */
+    }
+  }
+
   function refresh(within) {
     if (destroyed) return;
     const scope = within ?? doc;
     const found = scope.querySelectorAll(globals.selector ?? DEFAULTS.selector);
+
+    const planned = [];
     for (const el of found) {
       try {
-        claim(el);
+        const result = plan(el);
+        if (result) planned.push(result);
       } catch {
         // One bad element is not allowed to take the page with it.
-        try {
-          el.setAttribute(STATE, 'revealed');
-          el.style.removeProperty('opacity');
-          el.style.removeProperty('transform');
-          el.style.removeProperty('filter');
-          el.style.removeProperty('clip-path');
-        } catch {
-          /* nothing further to try */
-        }
+        rescue(el);
+      }
+    }
+    for (const result of planned) {
+      try {
+        commit(result);
+      } catch {
+        rescue(result.el);
       }
     }
   }
@@ -556,7 +605,10 @@ export function createEngine(userOptions = {}, resolvePreset) {
       for (const mutation of mutations) {
         for (const node of mutation.addedNodes) {
           if (node.nodeType !== 1) continue;
-          if (node.matches?.(globals.selector ?? DEFAULTS.selector)) claim(node);
+          if (node.matches?.(globals.selector ?? DEFAULTS.selector)) {
+            const result = plan(node);
+            if (result) commit(result);
+          }
           refresh(node);
         }
       }
@@ -574,8 +626,10 @@ export function createEngine(userOptions = {}, resolvePreset) {
     for (const fn of teardown) fn();
     teardown.clear();
     revealAll();
-    for (const el of claimed) el.removeAttribute(ENGINE);
-    claimed.clear();
+    // Hand the elements back. They keep `data-glint-state="revealed"`, which
+    // is what stops the CSS tier from picking them up and animating something
+    // that is already on screen.
+    for (const el of doc.querySelectorAll(`[${ENGINE}]`)) el.removeAttribute(ENGINE);
   }
 
   function start() {
@@ -594,8 +648,9 @@ export function createEngine(userOptions = {}, resolvePreset) {
     reveal: (el) => reveal(el, { instant: true }),
     revealAll,
     destroy,
+    /** Elements still waiting to be revealed. */
     get elements() {
-      return [...claimed];
+      return [...pending];
     },
   };
 }

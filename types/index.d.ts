@@ -100,7 +100,10 @@ export interface GlintController {
   revealAll(): void;
   /** Stop observing, remove listeners, and reveal anything still pending. */
   destroy(): void;
-  /** Every element this instance owns. */
+  /**
+   * Elements still waiting to be revealed. Revealed elements are released
+   * rather than retained, so this shrinks as the reader scrolls.
+   */
   readonly elements: Element[];
 }
 

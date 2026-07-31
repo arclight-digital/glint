@@ -225,11 +225,6 @@ it travels.
 | `fade-from-start` | `fade-start` | the inline start edge      |
 | `fade-from-end`   | `fade-end`   | the inline end edge        |
 
-> **Porting from Cascade:** note `fade-left` and `fade-right`. Cascade's README
-> described `fadeInLeft` as entering _from the right_. Under the origin rule
-> there is exactly one reading, and it is the other one. The two horizontal
-> presets swap.
-
 `fade-from-start` / `fade-from-end` are the logical pair and the ones to reach
 for — they follow the element's writing direction and mirror correctly under
 RTL with no second stylesheet.

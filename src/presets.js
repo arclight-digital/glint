@@ -18,11 +18,6 @@
  *   fade-left   → fade-from-left     (starts left of place, moves right)
  *   fade-right  → fade-from-right    (starts right of place, moves left)
  *
- * Note `fade-left` / `fade-right`. Cascade's README described these the other
- * way round — `fadeInLeft` was documented as entering from the right. Under
- * the origin rule there is only one reading, and this is it. If you are
- * porting, the two horizontal presets swap.
- *
  * `fade-from-start` / `fade-from-end` are the logical-property versions and
  * are the ones to reach for: they follow the element's writing direction, so
  * they mirror correctly under RTL without a second stylesheet.
