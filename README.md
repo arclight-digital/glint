@@ -81,7 +81,7 @@ Each row is a test.
 | bfcache restore             | revealed elements stay revealed       |
 | Anchor link into mid-page   | on-screen elements appear, no cascade |
 | Two `init()` calls          | second claims nothing already owned   |
-| Unknown preset name         | revealed, not hidden                  |
+| Unknown preset name         | revealed, not hidden; warns once      |
 
 The fourth row is the one that produces permanently invisible content
 elsewhere. Arming a timeout at observe time would force-reveal a whole long
@@ -159,6 +159,15 @@ glint.destroy(); // stop, revealing anything still pending
 `glint.elements` lists elements still pending. Revealed ones are released, not
 retained.
 
+The instance type is exported as `GlintController`, so consumer code never
+needs `ReturnType<typeof init>`:
+
+```ts
+import { init, type GlintController } from '@arclux/glint';
+
+let glint: GlintController | null = null;
+```
+
 ## Presets
 
 Named for where the element comes **from**, not where it travels.
@@ -224,6 +233,35 @@ The server renders the finished content. There is nothing to reconcile.
 - `content-visibility: auto` gives skipped contents no layout box, so glint
   starts the forced-reveal clock on them.
 
+### Soft navigation
+
+Frameworks that swap the document without a reload need glint torn down and
+started again, because the instance holds observers against nodes that are
+about to be discarded. `init()` is idempotent and `destroy()` reveals whatever
+is still pending, so the pairing is safe in either order.
+
+Astro view transitions — `astro:page-load` covers the first load as well as
+every swap, so this is the whole integration:
+
+```js
+import { init } from '@arclux/glint';
+
+let glint;
+document.addEventListener('astro:before-swap', () => glint?.destroy());
+document.addEventListener('astro:page-load', () => (glint = init()));
+```
+
+Turbo is the same shape on `turbo:before-render` / `turbo:load`. htmx replaces
+fragments rather than the document, so it needs no teardown — call
+`glint.refresh()` on `htmx:afterSwap`, or pass `observeMutations: true` and
+let it claim inserted content on its own.
+
+One asymmetry to plan for: `armSnippet()` runs once, on the full page load.
+A soft navigation does not re-run it, so the pre-hide covers the entry page
+only and later pages take the first-frame flash. Content swapped in below the
+fold is usually off screen when it paints, which is why this reads as
+acceptable rather than broken — but it is not the same guarantee.
+
 ### The first-frame flash
 
 Because nothing is hidden until the script runs, an element can paint visible
@@ -240,6 +278,12 @@ import { armSnippet } from '@arclux/glint';
 
 It arms a pre-hide rule **and sets a timer to release it**. If glint never
 loads, the page becomes readable on its own. That expiry is the point.
+
+`<head>` is the natural home, but the snippet only needs to run before the
+elements it covers are parsed: **first child of `<body>` works too**, and the
+rule it arms is set on `<html>`, which exists by then. That placement is the
+one to reach for when the head belongs to a shared layout — an Astro or Nunjucks
+page can arm its own reveals without editing the site-wide template.
 
 ## Packaging
 

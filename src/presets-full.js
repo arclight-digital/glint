@@ -86,4 +86,8 @@ export const fullAliases = {
   'wipe-down': 'wipe-from-above',
 };
 
-export const resolveFullPreset = makeResolver(fullPresets, fullAliases);
+export const resolveFullPreset = makeResolver(
+  fullPresets,
+  fullAliases,
+  ' Check the spelling — this bundle has every preset glint ships.',
+);

@@ -1,6 +1,6 @@
 {
   "name": "@arclux/glint",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Scroll reveal that cannot hide your content. Zero dependencies, reduced-motion by default, CSS scroll-driven animation as an enhancement tier.",
   "type": "module",
   "main": "src/index.js",

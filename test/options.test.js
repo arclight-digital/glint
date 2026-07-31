@@ -7,7 +7,7 @@ import {
   resolveOptions,
   staggerGroupOf,
 } from '../src/options.js';
-import { corePresets, resolveCorePreset } from '../src/presets.js';
+import { corePresets, coreAliases, makeResolver, resolveCorePreset } from '../src/presets.js';
 import { resolveFullPreset } from '../src/presets-full.js';
 import { spring, resolveEasing, EASINGS } from '../src/easing.js';
 import { mount, cleanup } from './helpers.js';
@@ -132,6 +132,26 @@ describe('glint / presets', () => {
     expect(resolveCorePreset('zoom-in')).to.equal(undefined);
     expect(resolveFullPreset('zoom-in')).to.be.a('function');
     expect(resolveFullPreset('fade-up')).to.be.a('function');
+  });
+
+  it('warns once per unknown name, and points a core-bundle miss at /full', () => {
+    // A fresh resolver, not the module-level one: the dedupe is per resolver,
+    // so sharing it would make this test depend on what ran before it.
+    const resolve = makeResolver(corePresets, coreAliases, ' import from /full.');
+    const original = console.warn;
+    const warnings = [];
+    console.warn = (...args) => warnings.push(args.join(' '));
+    try {
+      resolve('zoom-in');
+      resolve('zoom-in');
+      resolve('fade-up');
+    } finally {
+      console.warn = original;
+    }
+
+    expect(warnings.length, 'once per name, not once per element').to.equal(1);
+    expect(warnings[0]).to.contain('zoom-in');
+    expect(warnings[0]).to.contain('/full');
   });
 });
 

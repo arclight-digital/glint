@@ -69,12 +69,32 @@ export const coreAliases = {
 /**
  * Build a preset lookup that resolves aliases.
  *
+ * An unresolved name reveals the element rather than hiding it, which is the
+ * right failure but an invisible one — and the two tiers fail differently.
+ * The JS engine skips the element entirely; the CSS tier still matches the
+ * generic `[data-reveal]` rule and fades it. So the same typo animates or does
+ * not depending on the browser, and nothing says why. Hence the warning: once
+ * per name, on the same channel as the rest of glint's diagnostics.
+ *
  * @param {Record<string, Preset>} presets
  * @param {Record<string, string>} aliases
+ * @param {string} [hint]  appended to the warning; the core set points at /full
  * @returns {(name: string) => Preset | undefined}
  */
-export function makeResolver(presets, aliases) {
-  return (name) => presets[aliases[name] ?? name];
+export function makeResolver(presets, aliases, hint = '') {
+  const warned = new Set();
+  return (name) => {
+    const preset = presets[aliases[name] ?? name];
+    if (!preset && !warned.has(name)) {
+      warned.add(name);
+      console.warn(`[glint] unknown preset ${JSON.stringify(name)} — nothing will animate.${hint}`);
+    }
+    return preset;
+  };
 }
 
-export const resolveCorePreset = makeResolver(corePresets, coreAliases);
+export const resolveCorePreset = makeResolver(
+  corePresets,
+  coreAliases,
+  " Check the spelling, or import from '@arclux/glint/full' if it is one of the extended presets (zoom, rise, blur, slide, flip, rotate, wipe).",
+);
