@@ -54,6 +54,15 @@ export function init(options = {}) {
   return start(options, resolveCorePreset);
 }
 
+/** Run `fn`, falling back to `orElse` if it throws. */
+function safe(fn, orElse) {
+  try {
+    return fn();
+  } catch {
+    return orElse;
+  }
+}
+
 /** @internal shared by the core and full entries. */
 export function start(options, resolvePreset) {
   try {
@@ -61,10 +70,13 @@ export function start(options, resolvePreset) {
     engine.start();
     return engine;
   } catch (error) {
-    try {
-      revealAll(options.document ?? document, options.selector);
-    } catch {
-      /* nothing further to try */
+    // The rescue must not depend on the input that just failed. A malformed
+    // `selector` is one of the few things that can throw in here, and passing
+    // it straight back to querySelectorAll would throw a second time and
+    // leave the page exactly as broken as doing nothing.
+    const scope = safe(() => options.document ?? document, document);
+    if (!safe(() => (revealAll(scope, options.selector), true), false)) {
+      safe(() => (revealAll(scope), true), false);
     }
     console.error('[glint] init failed; all content revealed.', error);
     return {
