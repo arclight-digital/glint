@@ -1,9 +1,11 @@
 # @arclux/glint
 
-Scroll reveal that cannot hide your content.
+Scroll reveal that cannot hide your content. Zero dependencies, reduced motion
+honoured by default, CSS scroll-driven animation as an enhancement tier.
 
-Zero runtime dependencies. Reduced motion respected by default. CSS
-scroll-driven animation used as an enhancement, never as the guarantee.
+```bash
+npm install @arclux/glint
+```
 
 ```html
 <div data-reveal="fade-up">…</div>
@@ -16,32 +18,21 @@ import '@arclux/glint/glint.css'; // optional
 init();
 ```
 
----
+## The premise
 
-## The one thing this library is about
+**The revealed state is the default.** Nothing is hidden in the stylesheet. The
+hidden state is applied at runtime by the code that has already committed to
+removing it.
 
-**The revealed state is the default.** Nothing is hidden in the stylesheet.
-The hidden state is applied at runtime by the same code that has already
-committed to taking it away.
+Libraries that hide in CSS and un-hide in JS go blank on a script error, a
+blocked CDN or a 404'd bundle. `<noscript>` does not cover that — it fires when
+JS is disabled, not when it fails. Every path in glint's engine ends with the
+element visible.
 
-Most reveal libraries ship CSS that hides elements and then rely on JavaScript
-to un-hide them. That has a failure mode: a script error, a blocked CDN, a
-bundle that 404s, an engine you did not test — and the page is blank. This is
-not covered by `<noscript>`, which only fires when JavaScript is _disabled_,
-not when it _fails_.
-
-So glint inverts it. Every code path in the engine — every early return, every
-`catch`, every timeout — leads to the element being visible. There is no path
-that hides something without owning the promise to show it again.
-
----
-
-## Support, honestly
+## Support
 
 CSS scroll-driven animations are **not Baseline**. Firefox has blocked them
-from Baseline since September 2025; as of Firefox 152 (June 2026) they remain
-behind `layout.css.scroll-driven-animations.enabled` in stable — on in Nightly,
-and a named Interop 2026 priority, so it is coming, but it has not landed.
+since September 2025 and they remain flag-only in 152 (June 2026).
 
 | Engine        | `animation-timeline: view()` | `animation-trigger` |
 | ------------- | ---------------------------- | ------------------- |
@@ -49,107 +40,70 @@ and a named Interop 2026 priority, so it is coming, but it has not landed.
 | Safari        | 26+                          | —                   |
 | Firefox       | flag only                    | —                   |
 
-There is a lot of writing asserting this shipped everywhere in 2026. It did
-not. The JavaScript path is the guaranteed path, and will be for a while.
+The two are not interchangeable. `view()` is **scrubbed** — progress binds to
+scroll position and reverses when you scroll up. `animation-trigger` is
+**fired** — a normal animation that starts at a threshold and runs on its own
+clock. The second is the reveal semantic, and it is Chrome-only. So JS remains
+the guaranteed path, and when `animation-trigger` reaches two engines the JS
+tier becomes deletable rather than rewritable.
 
-There is also a semantic trap worth knowing about, because the two features are
-not interchangeable:
+## Tiers
 
-- **`animation-timeline: view()` is scrubbed.** Progress is bound to scroll
-  position. Scroll up and it plays backwards. Nothing is ever "done". It is a
-  parallax and progress primitive.
-- **`animation-trigger` is fired.** A normal time-based animation that _starts_
-  when a scroll threshold is crossed and then runs on its own clock. This is
-  the reveal semantic everyone actually means, and what IntersectionObserver
-  has always approximated.
+|           | No modern CSS           | Modern CSS                      |
+| --------- | ----------------------- | ------------------------------- |
+| **No JS** | content visible, plain  | CSS scroll-driven reveal        |
+| **JS**    | JS reveal (common path) | JS reveal; CSS tier stands down |
 
-`animation-trigger` is the native replacement for this library. It is
-Chrome-only today. When it reaches two engines, glint's JS tier becomes
-deletable rather than rewritable.
+The JS engine stamps `data-glint-engine` on what it claims, and every CSS-tier
+rule is `:not([data-glint-engine], [data-glint-state='revealed'])`, so the two
+never fight.
 
----
+Hiding inside `@supports (animation-timeline: view())` is safe where hiding in a
+plain rule is not: that block only exists in engines that perform the reveal
+themselves. If the timeline is inactive, the animation does not apply and the
+element renders revealed.
 
-## The tiers
-
-|           | No modern CSS               | Modern CSS                      |
-| --------- | --------------------------- | ------------------------------- |
-| **No JS** | content is visible, plain   | CSS scroll-driven reveal        |
-| **JS**    | JS reveal (the common path) | JS reveal; CSS tier stands down |
-
-The tiers never fight. The moment the JS engine takes an element it stamps
-`data-glint-engine="js"` on it, and every CSS-tier rule is written
-`:not([data-glint-engine])`.
-
-Hiding inside `@supports (animation-timeline: view())` is safe in a way that
-hiding in a plain rule is not: that block only exists in engines where the
-browser itself performs the reveal, with no script involved. And if the
-timeline turns out to be inactive — the element is not in a scroll container
-the timeline can attach to — the animation does not apply at all, and the
-element renders in its normal, revealed state.
-
-`mode: 'scrub'` is deliberately CSS-only. Binding progress to scroll from a
-scroll handler is slower and worse than what the browser does natively, so
-glint does not do it; where the engine cannot, a scrub element reveals once
-like everything else.
-
----
+`mode: 'scrub'` is CSS-only by design — scrubbing from a scroll handler is worse
+than what the browser does natively. Where the engine lacks it, scrub elements
+reveal once like everything else.
 
 ## Failure modes
 
-Each of these is a test in `test/glint.test.js`, not an aspiration.
+Each row is a test.
 
-|                             | Behaviour                                    |
-| --------------------------- | -------------------------------------------- |
-| JS never loads              | all content visible                          |
-| JS throws during init       | all content visible, error logged            |
-| JS loads late               | content visible, then animates — never blank |
-| Element can never intersect | revealed after `timeout` (default 3s)        |
-| Print                       | everything revealed                          |
-| bfcache restore             | revealed elements stay revealed              |
-| Anchor link into mid-page   | on-screen elements appear, no cascade        |
-| Two `init()` calls          | second one claims nothing already owned      |
-| Unknown preset name         | revealed, not hidden                         |
+|                             | Behaviour                             |
+| --------------------------- | ------------------------------------- |
+| JS never loads              | all content visible                   |
+| JS throws during init       | all content visible, error logged     |
+| JS loads late               | visible, then animates — never blank  |
+| Element can never intersect | revealed after `timeout` (default 3s) |
+| Print                       | everything revealed                   |
+| bfcache restore             | revealed elements stay revealed       |
+| Anchor link into mid-page   | on-screen elements appear, no cascade |
+| Two `init()` calls          | second claims nothing already owned   |
+| Unknown preset name         | revealed, not hidden                  |
 
-The fourth row is the one most libraries get wrong, and it produces
-permanently invisible content. It is also subtler than it looks: arming a
-timeout when an element is first observed would force-reveal an entire long
-page three seconds after load. Arming it only when the element is _near the
-viewport_ fixes that — but IntersectionObserver clips a target by its
-ancestors' overflow, so an element hidden inside `overflow: hidden` never
-reports as near no matter how large a `rootMargin` you give it. glint watches
-the element's nearest **clipping ancestor** instead, which is on screen and
-does report. Elements with no layout box at all (a `display: none` ancestor, a
-collapsed container, a `content-visibility: auto` container that has skipped
-them) are detected from their zero-area geometry and start the clock
-immediately.
-
----
+The fourth row is the one that produces permanently invisible content
+elsewhere. Arming a timeout at observe time would force-reveal a whole long
+page 3s after load, so it arms on proximity — but IntersectionObserver clips a
+target by its ancestors' overflow, so an element inside `overflow: hidden` never
+reports as near however large the `rootMargin`. glint watches the nearest
+**clipping ancestor** instead. Elements with no layout box at all are detected
+from their zero-area geometry and start the clock immediately.
 
 ## Accessibility
 
-- `prefers-reduced-motion: reduce` is respected **by default**. For a library
-  whose entire purpose is unrequested motion, anything else is indefensible.
-- Reduced motion means _reveal instantly_, never _skip the reveal_. The element
-  ends up visible either way.
-- The media query is watched at runtime, not just read at init. Turn it on
-  mid-session and everything outstanding settles immediately.
-- Focus never lands on something you cannot see: tabbing into a pending
-  element reveals it instantly.
-- A global kill switch, for consumers with their own motion UI:
-  ```html
-  <html data-reveal-disabled></html>
-  ```
-  or `init({ disabled: true })`. Honoured by both tiers, and re-read on every
-  reveal so it can be toggled live.
-
----
+- `prefers-reduced-motion: reduce` is respected **by default**.
+- Reduced motion means _reveal instantly_, never _skip the reveal_.
+- The query is watched at runtime, not read once at init.
+- Tabbing into a pending element reveals it instantly — focus never lands on
+  something invisible.
+- Kill switch: `<html data-reveal-disabled>` or `init({ disabled: true })`.
+  Live — setting it settles the page immediately.
 
 ## API
 
-### Markup
-
 ```html
-<div data-reveal="fade-up">…</div>
 <div data-reveal="fade-up" data-reveal-delay="200">…</div>
 
 <ul data-reveal-stagger="60">
@@ -158,10 +112,8 @@ immediately.
 </ul>
 ```
 
-Data attributes are the real API: reveals get applied to arbitrary content, so
-a wrapper component must never be mandatory.
-
-### Options
+Data attributes are the API. Reveals apply to arbitrary content, so a wrapper
+component is never required.
 
 | Option             | Default            | Notes                                      |
 | ------------------ | ------------------ | ------------------------------------------ |
@@ -181,39 +133,28 @@ a wrapper component must never be mandatory.
 | `observeMutations` | `false`            | a real cost; off by default                |
 | `disabled`         | `false`            | reveal everything, animate nothing         |
 
-### Precedence
-
-Lowest to highest:
-
-1. library defaults
-2. CSS custom properties — `--reveal-duration`, `--reveal-easing`,
-   `--reveal-distance`, `--reveal-delay`, `--reveal-stagger`
-3. `init()` options
-4. `data-reveal-*` attributes
-
-Layer 2 sits below `init()` on purpose. It is the design-system layer: a token
-file says what motion feels like site-wide, and a call site that passes an
-explicit option is being more specific than the theme. Layer 4 is more specific
-still, because it names one element.
-
-### Controller
+Precedence, lowest first: defaults → CSS custom properties
+(`--reveal-duration`, `--reveal-easing`, `--reveal-distance`, `--reveal-delay`,
+`--reveal-stagger`) → `init()` options → `data-reveal-*` attributes. Custom
+properties sit below `init()` because they are the theme layer; a call site
+passing an explicit option is being more specific than the theme.
 
 ```js
 const glint = init();
 
-glint.refresh(); // claim newly added content
+glint.refresh(); // claim new content
 glint.refresh(shadowRoot); // …including inside a shadow root
 glint.reveal(el); // reveal one element now, no animation
 glint.revealAll(); // reveal everything outstanding
-glint.destroy(); // stop, and reveal anything still pending
+glint.destroy(); // stop, revealing anything still pending
 ```
 
----
+`glint.elements` lists elements still pending. Revealed ones are released, not
+retained.
 
 ## Presets
 
-Presets are named for **where the element comes from**, never for the direction
-it travels.
+Named for where the element comes **from**, not where it travels.
 
 | Name              | Alias        | Starts                     |
 | ----------------- | ------------ | -------------------------- |
@@ -225,20 +166,14 @@ it travels.
 | `fade-from-start` | `fade-start` | the inline start edge      |
 | `fade-from-end`   | `fade-end`   | the inline end edge        |
 
-`fade-from-start` / `fade-from-end` are the logical pair and the ones to reach
-for — they follow the element's writing direction and mirror correctly under
-RTL with no second stylesheet.
+`fade-from-start` / `fade-from-end` are the logical pair — they follow writing
+direction and mirror under RTL with no second stylesheet.
 
 `@arclux/glint/full` adds `zoom-in`, `zoom-out`, `rise-from-below`, `blur-in`,
-`blur-from-below`, the four `slide-from-*` (travel with no fade), the logical
-`slide-from-start` / `slide-from-end`, `flip-from-below`, `flip-from-above`,
-`rotate-in`, and `wipe-from-below` / `wipe-from-above`.
+`blur-from-below`, the `slide-from-*` set (travel, no fade), `flip-from-below`,
+`flip-from-above`, `rotate-in`, and `wipe-from-below` / `wipe-from-above`.
 
----
-
-## Motion comes from the token tree
-
-Loaded alongside ARC UI, glint's motion is ARC UI's motion:
+## Motion tokens
 
 ```css
 :root {
@@ -247,17 +182,14 @@ Loaded alongside ARC UI, glint's motion is ARC UI's motion:
 }
 ```
 
-`--ease-out` is the design system's entrance curve — it covers most of its
-distance immediately and settles, which is what makes an entrance read as
-already having been on its way rather than starting when you looked at it.
-Change the curve in `shared/tokens.js`, run `pnpm generate`, and every reveal
-on the site moves with it. The literals are only a fallback so that glint works
-standalone.
+Loaded alongside a token tree that defines `--duration-enter` and `--ease-out`
+— such as [ARC UI](https://arcui.dev)'s — glint follows it. The literals are
+fallbacks, so it works standalone.
 
 ### Springs
 
-There is no runtime physics engine. `spring()` samples a damped harmonic
-oscillator **once** and hands back a CSS `linear()` string:
+No runtime physics. `spring()` samples a damped oscillator once into a CSS
+`linear()` string, which works in WAAPI, a stylesheet and the CSS tier alike.
 
 ```js
 import { spring } from '@arclux/glint/easing';
@@ -266,112 +198,81 @@ const { easing, duration } = spring({ stiffness: 220, damping: 18 });
 init({ easing, duration });
 ```
 
-That string is an ordinary easing value, so it works in WAAPI, in a stylesheet,
-and in the CSS tier, and costs nothing per element per frame. `linear()` is
-Baseline Widely Available.
-
----
-
 ## Stagger
 
-Stagger is scoped to the **batch of elements that arrive together**, not to
-position in the list. Six items entering at once cascade. Six items entering
-one at a time as the reader scrolls each animate immediately, with no
-accumulated delay — which is the bug that leaves the bottom of a long list
-waiting several seconds for its turn.
+Scoped to the batch of elements that **arrive together**, not to index in the
+list. Six items entering at once cascade; six entering one at a time as the
+reader scrolls each animate immediately. Otherwise the bottom of a long list
+waits seconds for its turn.
 
 The group is the nearest ancestor with `data-reveal-stagger`, falling back to
-the element's parent so a global `stagger` option groups siblings rather than
-the whole page.
+the parent.
 
----
+## SSR
 
-## SSR and hydration
-
-The server renders the finished, revealed content. There is no inline hiding
-style to emit and nothing to reconcile.
+The server renders the finished content. There is nothing to reconcile.
 
 - `init()` is safe before or after hydration, and safe to call twice.
-- Call `refresh()` for content you inserted, or pass
-  `observeMutations: true` to watch for it. It is off by default because it is
-  a genuine perf cost, not because it is unsupported.
-- `content-visibility: auto` interacts with this: a container that has skipped
-  its contents gives them no layout box, so glint sees zero-area geometry and
-  starts the forced-reveal clock. They will appear — just without an entrance —
-  if the container never gets rendered.
+- Call `refresh()` for inserted content, or pass `observeMutations: true`.
+- `content-visibility: auto` gives skipped contents no layout box, so glint
+  starts the forced-reveal clock on them.
 
 ### The first-frame flash
 
-Because nothing is hidden until the script runs, an element can be painted
-visible for a frame before it is hidden. The default accepts that, because the
-alternative — shipping a hidden state the stylesheet cannot itself undo — is
-exactly how pages end up blank.
+Because nothing is hidden until the script runs, an element can paint visible
+for a frame. The default accepts that; the alternative is a hidden state the
+stylesheet cannot undo.
 
-If you want it gone, put `armSnippet()` inline in `<head>`:
+To remove it, inline `armSnippet()` in `<head>`:
 
 ```js
 import { armSnippet } from '@arclux/glint';
 
-// Astro, Eleventy, Next — anywhere you build the <head>:
 `<script>${armSnippet()}</script>`;
 ```
 
-It sets an attribute that arms a pre-hide rule in `glint.css` — and sets a
-timer to remove it again. If glint never loads, if the bundle 404s, if it
-throws on a browser you did not test, the attribute comes off by itself and the
-page is readable. **That expiry is the entire point.** Do not hand-roll this
-without one.
-
----
+It arms a pre-hide rule **and sets a timer to release it**. If glint never
+loads, the page becomes readable on its own. That expiry is the point.
 
 ## Packaging
 
 ESM only, types shipped, side-effect-free except `init()`.
 
-| Entry                     | Contents                                   |
-| ------------------------- | ------------------------------------------ |
-| `@arclux/glint`           | `init()`, fade and slide presets           |
-| `@arclux/glint/full`      | every preset                               |
-| `@arclux/glint/auto`      | auto-init on DOM ready, `window.glint`     |
-| `@arclux/glint/element`   | registers `<arc-reveal>`                   |
-| `@arclux/glint/easing`    | `EASINGS`, `spring()`                      |
-| `@arclux/glint/styles`    | constructable stylesheet for shadow DOM    |
-| `@arclux/glint/glint.css` | the CSS tier, print and kill-switch guards |
+| Entry                     | Contents                                |
+| ------------------------- | --------------------------------------- |
+| `@arclux/glint`           | `init()`, fade and slide presets        |
+| `@arclux/glint/full`      | every preset                            |
+| `@arclux/glint/auto`      | auto-init on DOM ready, `window.glint`  |
+| `@arclux/glint/element`   | registers `<arc-reveal>`                |
+| `@arclux/glint/easing`    | `EASINGS`, `spring()`                   |
+| `@arclux/glint/styles`    | constructable stylesheet for shadow DOM |
+| `@arclux/glint/glint.css` | CSS tier, print and kill-switch guards  |
 
-### No build step
-
-```html
-<script type="module" src="/…/@arclux/glint/src/auto.js" data-glint='{"stagger":60}'></script>
-```
-
-### `<arc-reveal>`
-
-For pages already written in ARC UI components:
+No build step:
 
 ```html
-<script type="module">
-  import '@arclux/glint/element';
-</script>
-
-<arc-reveal preset="fade-from-below" delay="200">
-  <arc-card>…</arc-card>
-</arc-reveal>
+<script type="module" src="/vendor/glint/auto.js" data-glint='{"stagger":60}'></script>
 ```
 
-It has no shadow root and is not a Lit element — deliberately. No shadow root
-means the children are ordinary light DOM, so the server renders the finished
-content with no declarative-shadow-DOM pass and no hydration step, and tier 0
-holds for free. No Lit means glint keeps its zero-dependency claim.
+`<arc-reveal>` wraps the same behaviour as an element. It has no shadow root and
+is not a Lit element, so children stay light DOM and the server renders finished
+content with no hydration step.
 
----
-
-## Testing
-
+```html
+<arc-reveal preset="fade-from-below" delay="200">…</arc-reveal>
 ```
-pnpm test                                # chromium
+
+## Development
+
+```bash
+pnpm test                                  # chromium
 ENGINES=chromium,webkit,firefox pnpm test  # all three
+pnpm preview                               # demo page
 ```
 
-Cross-engine coverage is not optional here: the three engines sit in three
-different support tiers for scroll-driven CSS, which is the entire reason the
-layering exists.
+Cross-engine coverage matters here: the three engines sit in three different
+support tiers for scroll-driven CSS, which is why the layering exists.
+
+## License
+
+MIT
