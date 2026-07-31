@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      # No registry-url / NODE_AUTH_TOKEN: pnpm >=10.13 performs the OIDC
+      # trusted-publishing exchange natively, and an auth entry in .npmrc
+      # (even an empty one) makes it use that instead of OIDC.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Format
+        run: pnpm format:check
+
+      - name: Types
+        run: pnpm types
+
+      - name: Install browsers
+        run: pnpm exec playwright install --with-deps chromium webkit firefox
+
+      - name: Test
+        run: pnpm test:all
+
+      - name: Tag matches package version
+        run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "v$PKG_VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package version v$PKG_VERSION."
+            exit 1
+          fi
+
+      # The published tarball is src/ and types/ only. If a source file stops
+      # being packed, every consumer's build breaks and nothing here would
+      # otherwise notice.
+      - name: Tarball contains the entry points
+        run: |
+          TARBALL="$(pnpm pack | tail -n1)"
+          for f in src/index.js src/full.js src/auto.js src/element.js src/easing.js src/styles.js src/glint.css types/index.d.ts; do
+            if ! tar -tzf "$TARBALL" | grep -qx "package/$f"; then
+              echo "::error::$f is missing from the npm tarball"
+              exit 1
+            fi
+          done
+          rm "$TARBALL"
+
+      # OIDC trusted publishing: no token; provenance is generated
+      # automatically. NPM_CONFIG_PROVENANCE stays as a guard so a silent
+      # fallback to tokenless-unsigned publishing can never happen.
+      # --no-git-checks is required on a detached tag checkout.
+      - name: Publish
+        run: pnpm publish --access public --no-git-checks
+        env:
+          NPM_CONFIG_PROVENANCE: 'true'
+
+      - name: Create GitHub Release
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

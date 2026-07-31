@@ -1,0 +1,14 @@
+node_modules/
+*.log
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Claude Code
+CLAUDE.md
+
+# Build artifacts
+*.tgz
