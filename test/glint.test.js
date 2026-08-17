@@ -379,6 +379,23 @@ describe('glint / arriving part-way down the page', () => {
     expect(opacityOf(el)).to.equal('1');
   });
 
+  it('does not paint it hidden on the way there', () => {
+    const host = mount(`${TALL}<div data-reveal="fade" id="deep">deep</div>${TAIL}`);
+    const el = host.querySelector('#deep');
+    scrollTo(el);
+
+    track(init());
+
+    // Synchronously, with no `await`: the point is that the element is settled
+    // before control ever returns to the browser. Reaching this conclusion from
+    // the IntersectionObserver callback instead is a frame late, and a frame is
+    // long enough to paint — the reader watches content they were already
+    // looking at blink out and back in.
+    expect(isRevealed(el), 'settled before the first frame').to.equal(true);
+    expect(el.style.opacity, 'never hidden, not even briefly').to.equal('');
+    expect(opacityOf(el)).to.equal('1');
+  });
+
   it('still animates content further down the same page', async () => {
     const host = mount(`
       ${TALL}

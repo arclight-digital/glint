@@ -424,13 +424,10 @@ export function createEngine(userOptions = {}, resolvePreset) {
 
       if (entry.isIntersecting) {
         if (record.state === 'revealed') continue;
-        // Already on screen at load, on a page entered part-way down: it is
-        // simply there. No animation, no queued cascade.
-        if (first && record.onScreenAtInit && landedDeep) {
-          reveal(el, { instant: true });
-        } else {
-          arriving.push(el);
-        }
+        // Note there is no "was it on screen at init" case here. `commit`
+        // settles those before it hides anything, because by the time this
+        // callback runs the hidden frame has already been painted.
+        arriving.push(el);
         continue;
       }
 
@@ -574,6 +571,19 @@ export function createEngine(userOptions = {}, resolvePreset) {
     if (!shouldAnimate()) {
       // Reduced motion, or the kill switch. The element is claimed so the CSS
       // tier stays off it, and then immediately settled. It is never hidden.
+      record.state = 'revealed';
+      revealNow(el);
+      return;
+    }
+
+    // Already on screen, on a page entered part-way down: it is simply there,
+    // and there is no entrance to play. Settled here, before anything is
+    // written, rather than from the observer callback — the callback is a
+    // frame or more away, and an element hidden in the meantime is *painted*
+    // hidden. The reader sees content they were already looking at blink out
+    // and back in. `plan` measured this synchronously for exactly this reason;
+    // acting on it any later throws that away.
+    if (record.onScreenAtInit && landedDeep) {
       record.state = 'revealed';
       revealNow(el);
       return;
