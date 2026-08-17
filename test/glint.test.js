@@ -438,6 +438,67 @@ describe('glint / arriving part-way down the page', () => {
   });
 });
 
+/**
+ * A custom element that has not upgraded yet is usually being held at
+ * `opacity: 0` by its own FOUC guard — `my-thing:not(:defined) { opacity: 0 }`.
+ * A WAAPI animation composites above author CSS, so revealing into that fades
+ * in unstyled light DOM and then loses it again the moment glint releases and
+ * the guard reasserts. Tag names here are unique per test: a definition is
+ * permanent and cannot be undone between them.
+ */
+describe('glint / custom elements that have not upgraded', () => {
+  afterEach(cleanup);
+
+  it('waits for the definition before playing an entrance', async () => {
+    const tag = 'glint-test-late';
+    const host = mount(`${TALL}<${tag} data-reveal="fade">late</${tag}>${TAIL}`);
+    const el = host.querySelector(tag);
+    track(init());
+    await waitFor(() => el.style.opacity === '0', 1000, 'hidden state');
+
+    scrollTo(el);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(el.getAnimations().length, 'no entrance while undefined').to.equal(0);
+    expect(isRevealed(el), 'still waiting for the definition').to.equal(false);
+
+    customElements.define(tag, class extends HTMLElement {});
+    await settled(el);
+    expect(opacityOf(el)).to.equal('1');
+  });
+
+  it('releases one that never upgrades rather than holding it hostage', async () => {
+    const tag = 'glint-test-ghost';
+    const host = mount(`${TALL}<${tag} data-reveal="fade">ghost</${tag}>${TAIL}`);
+    const el = host.querySelector(tag);
+    track(init({ timeout: 120 }));
+    await waitFor(() => el.style.opacity === '0', 1000, 'hidden state');
+
+    // Waiting on `whenDefined` is not a promise to reveal — it never settles
+    // for a tag nobody registers — so the ceiling has to still be the backstop.
+    scrollTo(el);
+    await waitFor(() => isRevealed(el), 1500, 'ceiling release');
+    // Released with nothing left on it, so the page's own rules are the only
+    // thing deciding, exactly as if glint had never been loaded.
+    expect(el.getAttribute('style') ?? '', 'no inline residue').to.equal('');
+    expect(opacityOf(el)).to.equal('1');
+  });
+
+  it('does not defer on a plain element wrapping un-upgraded children', async () => {
+    const host = mount(
+      `${TALL}<div data-reveal="fade"><glint-test-child>x</glint-test-child></div>${TAIL}`,
+    );
+    const el = host.querySelector('[data-reveal]');
+    track(init());
+    await waitFor(() => el.style.opacity === '0', 1000, 'hidden state');
+
+    // The wrapper's own resting opacity is 1, so it is safe to animate. Waiting
+    // on a descendant would stall a page's reveals on one slow definition.
+    scrollTo(el);
+    await settled(el);
+    expect(opacityOf(el)).to.equal('1');
+  });
+});
+
 describe('glint / dynamic content', () => {
   afterEach(cleanup);
 

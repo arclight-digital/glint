@@ -606,8 +606,56 @@ export function createEngine(userOptions = {}, resolvePreset) {
 
     pending.add(el);
     applyHidden(el, record.hidden);
-    record.observer.observe(el);
+    // Proximity first, and unconditionally: it is what arms the ceiling, and
+    // the ceiling is what makes the wait below safe to enter.
     watchProximity(el, record.proximity, record.proximityTarget);
+    observeWhenUpgraded(el, record);
+  }
+
+  /**
+   * Start watching for the entrance — but not before the element is a real
+   * element.
+   *
+   * An un-upgraded custom element is usually being held at `opacity: 0` by its
+   * own FOUC guard; `arc-*:not(:defined) { opacity: 0 }` is the standard shape
+   * of it. Revealing into that is worse than not revealing at all. A WAAPI
+   * animation composites above author CSS, so the entrance *overrides* the
+   * guard and fades in unstyled light DOM — and then, the moment the animation
+   * is released and glint correctly leaves no residue behind, the guard
+   * reasserts and the content the reader was just shown vanishes again until
+   * the definition lands. Every part of that is behaving correctly on its own,
+   * and the composition still shows content a stylesheet was deliberately
+   * hiding and then takes it back.
+   *
+   * So the entrance waits for the definition. The wait is not a promise to
+   * reveal — `whenDefined` never settles for a tag nobody registers — which is
+   * why the proximity watch is left running: the forced-reveal ceiling still
+   * arms, still fires, and still releases the element with no inline state on
+   * it, exactly as if glint had never touched it. The stylesheet is then the
+   * only thing deciding, which is the correct answer to "who owns this".
+   *
+   * Scoped to the element itself, deliberately. A plain wrapper around
+   * un-upgraded children has a resting opacity of 1 and is safe to animate;
+   * its children come in under their own guard when they upgrade. Deferring on
+   * any un-upgraded *descendant* would stall a whole page's reveals on one
+   * slow definition.
+   */
+  function observeWhenUpgraded(el, record) {
+    const tag = el.localName;
+    const registry = win.customElements;
+    const observe = () => {
+      // The definition can take longer to arrive than the element takes to be
+      // revealed some other way — the ceiling, a focusin, the kill switch.
+      if (destroyed || record.state === 'revealed') return;
+      record.observer.observe(el);
+    };
+    if (!tag.includes('-') || !registry || registry.get(tag)) {
+      observe();
+      return;
+    }
+    // `whenDefined` rejects on a name that is not a valid custom element name.
+    // Nothing is going to upgrade it, so treat it as the plain element it is.
+    registry.whenDefined(tag).then(observe, observe);
   }
 
   /* ── global listeners ──────────────────────────────────────────────────── */

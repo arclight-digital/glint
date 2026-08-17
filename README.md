@@ -91,6 +91,7 @@ Each row is a test.
 | Soft navigation away        | pending elements released, not leaked |
 | Cached DOM restored         | stamp from a dead engine is adopted   |
 | `arm()` with no glint after | pre-hide expires, page readable       |
+| Un-upgraded custom element  | entrance waits for the definition     |
 
 The fourth row is the one that produces permanently invisible content
 elsewhere. Arming a timeout at observe time would force-reveal a whole long
@@ -359,6 +360,28 @@ content with no hydration step.
 ```html
 <arc-reveal preset="fade-from-below" delay="200">…</arc-reveal>
 ```
+
+### Reveals on custom elements
+
+Putting `data-reveal` directly on a custom element is fine, and glint waits for
+that element to upgrade before it plays the entrance.
+
+The wait is not politeness. The usual companion to a custom element is a FOUC
+guard — `my-thing:not(:defined) { opacity: 0 }` — and a WAAPI animation
+composites _above_ author CSS. Revealing before the definition arrives would
+therefore override the guard, fade in unstyled light DOM, and then lose it
+again the instant glint released the animation and the guard reasserted:
+visible, invisible, visible. Waiting for `whenDefined` is what keeps a reveal
+from writing a cheque the stylesheet has to bounce.
+
+If the definition never arrives, the `timeout` ceiling still fires and still
+releases the element with nothing inline left on it — so the page's own rules
+are the only thing deciding, exactly as if glint had never loaded.
+
+The wait is scoped to the element carrying `data-reveal`. A plain wrapper has a
+resting opacity of 1 and animates immediately; its un-upgraded children come in
+under their own guard. That is deliberate — deferring on any un-upgraded
+descendant would stall a page's reveals on one slow definition.
 
 ## Development
 
