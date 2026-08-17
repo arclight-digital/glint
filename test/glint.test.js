@@ -187,6 +187,30 @@ describe('glint / failure modes', () => {
     expect(opacityOf(el)).to.equal('1');
   });
 
+  it('still arms the ceiling for later content under the same clipping ancestor', async () => {
+    const host = mount(`
+      <div id="clip" style="height: 40px; overflow: hidden">
+        <div data-reveal="fade">reachable</div>
+      </div>
+    `);
+    const controller = track(init({ timeout: 120 }));
+
+    // Revealing the first element empties the watch group its clipping
+    // ancestor is keyed by — and the ancestor is what the ceiling watches, so
+    // whatever arrives under it next depends on that bookkeeping being right.
+    await settled(host.querySelector('[data-reveal]'));
+
+    const later = document.createElement('div');
+    later.setAttribute('data-reveal', 'fade');
+    later.style.marginTop = '400px'; // pushed past the 40px clip: unreachable
+    later.textContent = 'unreachable';
+    host.querySelector('#clip').append(later);
+    controller.refresh();
+
+    await waitFor(() => isRevealed(later), 1500, 'ceiling for the later element');
+    expect(opacityOf(later)).to.equal('1');
+  });
+
   it('does not let the timeout fire for content the reader simply has not reached', async () => {
     const host = mount(`${TALL}<div data-reveal="fade"></div>${TAIL}`);
     const el = host.querySelector('[data-reveal]');

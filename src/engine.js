@@ -345,7 +345,14 @@ export function createEngine(userOptions = {}, resolvePreset) {
     return observer;
   }
 
-  /** Elements waiting on each proximity target. */
+  /**
+   * Elements waiting on each proximity target.
+   *
+   * An entry's *presence* is what records that the target is being observed,
+   * so the map and the observer have to be kept in step in both directions:
+   * an entry left behind after its last element has gone reads as "already
+   * observed" and suppresses the `observe` call that would arm the next one.
+   */
   const watching = new WeakMap();
 
   /** Is the element in the viewport right now? */
@@ -384,10 +391,18 @@ export function createEngine(userOptions = {}, resolvePreset) {
   }
 
   function unwatchProximity(el, record) {
-    const group = watching.get(record.proximityTarget);
+    const target = record.proximityTarget;
+    const group = watching.get(target);
     if (!group) return;
     group.delete(el);
-    if (!group.size) record.proximity?.unobserve(record.proximityTarget);
+    if (group.size) return;
+    // Drop the entry, not merely its contents. Leaving an empty group behind
+    // makes an unobserved target indistinguishable from an observed one, and
+    // the next element under the same clipping ancestor is then never
+    // observed, never armed, and — if it is one that can never intersect —
+    // never revealed. Emptying the group and unobserving are one act.
+    watching.delete(target);
+    record.proximity?.unobserve(target);
   }
 
   function armTimeout(el) {
