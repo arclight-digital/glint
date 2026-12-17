@@ -45,6 +45,16 @@ describe('glint / tier handover', () => {
     expect(el.hasAttribute('data-glint-engine')).to.equal(supportsCssTier() ? false : true);
   });
 
+  it('claims and settles scrub and engine:css elements when disabled: true', () => {
+    const host = mount('<div data-reveal="fade" data-reveal-mode="scrub"></div>');
+    const el = host.firstElementChild;
+    track(init({ disabled: true, engine: 'css' }));
+
+    expect(el.hasAttribute('data-glint-engine')).to.equal(true);
+    expect(isRevealed(el)).to.equal(true);
+    expect(opacityOf(el)).to.equal('1');
+  });
+
   it('hands elements back on destroy, still marked revealed', async () => {
     const host = mount(`${TALL}<div data-reveal="fade"></div>${TAIL}`);
     const el = host.querySelector('[data-reveal]');
@@ -101,6 +111,22 @@ describe('glint / repeat mode', () => {
     controller.revealAll();
     expect(isRevealed(el)).to.equal(true);
     expect(opacityOf(el)).to.equal('1');
+  });
+
+  it('still re-hides an on-screen repeat element after landing mid-page', async () => {
+    const host = mount(`
+      <div style="height: 150vh"></div>
+      <div data-reveal="fade" data-reveal-mode="repeat">deep repeat</div>
+      ${TAIL}
+    `);
+    const el = host.querySelector('[data-reveal]');
+    scrollTo(el);
+    track(init());
+
+    expect(isRevealed(el)).to.equal(true);
+    window.scrollTo(0, 0);
+    await waitFor(() => !isRevealed(el), 2000, 're-hide after deep landing');
+    expect(el.style.opacity).to.equal('0');
   });
 });
 

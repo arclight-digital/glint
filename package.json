@@ -47,7 +47,8 @@
   ],
   "sideEffects": [
     "./src/auto.js",
-    "./src/element.js"
+    "./src/element.js",
+    "./src/glint.css"
   ],
   "scripts": {
     "test": "web-test-runner",
@@ -56,7 +57,7 @@
     "lint": "eslint 'src/**/*.js' 'test/**/*.js'",
     "format": "prettier --write 'src/**/*.{js,css}' 'test/**/*.js' '*.{md,mjs,js}'",
     "format:check": "prettier --check 'src/**/*.{js,css}' 'test/**/*.js' '*.{md,mjs,js}'",
-    "types": "tsc --noEmit --strict types/index.d.ts",
+    "types": "tsc --noEmit --strict types/*.d.ts",
     "preview": "vite --open example.html"
   },
   "engines": {

@@ -1,6 +1,6 @@
 import { expect } from '@esm-bundle/chai';
 
-import { init, arm } from '../src/index.js';
+import { init, arm, armSnippet } from '../src/index.js';
 import { mount, track, cleanup, waitFor, stubMatchMedia } from './helpers.js';
 
 const ARM = 'data-glint-arm';
@@ -100,5 +100,17 @@ describe('glint / arming a soft navigation', () => {
     } finally {
       restore();
     }
+  });
+
+  it('falls back to 3000ms for non-finite or negative timeouts', () => {
+    expect(armSnippet(Infinity)).to.contain('3000');
+    expect(armSnippet(-100)).to.contain('3000');
+  });
+
+  it('replaces an earlier armSnippet() expiry when re-armed at runtime', async () => {
+    new Function(armSnippet(50))();
+    arm(600);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(armed(), 'armSnippet timer did not strip arm() early').to.equal(true);
   });
 });

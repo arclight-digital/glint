@@ -1,8 +1,9 @@
 /**
  * @arclux/glint — core entry.
  *
- * Fade and slide presets, reveal-on-enter. Import `@arclux/glint/full` instead
- * if you want scale, blur, flip, rotate and wipe.
+ * Fade and directional fade presets, reveal-on-enter. Import
+ * `@arclux/glint/full` instead if you want scale, blur, slide, flip, rotate
+ * and wipe.
  *
  *   import { init } from '@arclux/glint';
  *   import '@arclux/glint/glint.css';   // optional
@@ -26,15 +27,32 @@ export { supportsCssTier } from './engine.js';
  * @param {ParentNode} [scope]
  * @param {string} [selector]
  */
-export function revealAll(scope = document, selector = '[data-reveal]') {
+export function revealAll(
+  scope = typeof document !== 'undefined' ? document : null,
+  selector = '[data-reveal]',
+) {
+  if (!scope) return;
   for (const el of scope.querySelectorAll(selector)) {
+    if (
+      typeof el.getAnimations === 'function' &&
+      (el.hasAttribute('data-glint-engine') || el.getAttribute('data-glint-state') === 'pending')
+    ) {
+      for (const animation of el.getAnimations()) animation.cancel();
+    }
     el.setAttribute('data-glint-state', 'revealed');
     el.style.removeProperty('opacity');
     el.style.removeProperty('transform');
+    el.style.removeProperty('transform-origin');
     el.style.removeProperty('filter');
     el.style.removeProperty('clip-path');
   }
-  document.documentElement?.removeAttribute('data-glint-arm');
+  const doc = scope.ownerDocument ?? scope;
+  const root = doc?.documentElement;
+  if (root) {
+    clearTimeout(root._glintArm);
+    root._glintArm = null;
+    root.removeAttribute('data-glint-arm');
+  }
 }
 
 /**
@@ -74,9 +92,12 @@ export function start(options, resolvePreset) {
     // `selector` is one of the few things that can throw in here, and passing
     // it straight back to querySelectorAll would throw a second time and
     // leave the page exactly as broken as doing nothing.
-    const scope = safe(() => options.document ?? document, document);
-    if (!safe(() => (revealAll(scope, options.selector), true), false)) {
-      safe(() => (revealAll(scope), true), false);
+    const fallbackDoc = typeof document !== 'undefined' ? document : null;
+    const scope = safe(() => options?.document ?? fallbackDoc, fallbackDoc);
+    if (scope) {
+      if (!safe(() => (revealAll(scope, options?.selector), true), false)) {
+        safe(() => (revealAll(scope), true), false);
+      }
     }
     console.error('[glint] init failed; all content revealed.', error);
     return {
@@ -92,6 +113,11 @@ export function start(options, resolvePreset) {
 
 /** Per-document expiry timers, so re-arming replaces rather than stacks. */
 const armTimers = new WeakMap();
+
+function armTimeoutMs(timeout) {
+  const n = Number(timeout);
+  return Number.isFinite(n) && n > 0 ? n : 3000;
+}
 
 /**
  * Arm the pre-hide again, at runtime.
@@ -113,20 +139,23 @@ const armTimers = new WeakMap();
  * @param {number} [timeout=3000] ms before the pre-hide releases itself
  * @param {Document} [doc]
  */
-export function arm(timeout = 3000, doc = document) {
+export function arm(timeout = 3000, doc = typeof document !== 'undefined' ? document : null) {
   const root = doc?.documentElement;
   if (!root) return;
-  const win = doc.defaultView ?? window;
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
   // Same question the snippet asks. Reduced motion reveals instantly, so
   // there is no entrance to hide the first frame of.
   if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
   root.setAttribute('data-glint-arm', '');
+  clearTimeout(root._glintArm);
   clearTimeout(armTimers.get(root));
-  armTimers.set(
-    root,
-    setTimeout(() => root.removeAttribute('data-glint-arm'), Number(timeout) || 3000),
-  );
+  const id = setTimeout(() => {
+    root._glintArm = null;
+    root.removeAttribute('data-glint-arm');
+  }, armTimeoutMs(timeout));
+  root._glintArm = id;
+  armTimers.set(root, id);
 }
 
 /**
@@ -146,11 +175,13 @@ export function arm(timeout = 3000, doc = document) {
  * @returns {string} JavaScript source, safe to inline
  */
 export function armSnippet(timeout = 3000) {
+  const ms = armTimeoutMs(timeout);
   return (
     `(function(d){var e=d.documentElement;` +
-    `if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;` +
+    `if(typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;` +
     `e.setAttribute('data-glint-arm','');` +
-    `setTimeout(function(){e.removeAttribute('data-glint-arm')},${Number(timeout) || 3000})` +
+    `clearTimeout(e._glintArm);` +
+    `e._glintArm=setTimeout(function(){e._glintArm=null;e.removeAttribute('data-glint-arm')},${ms})` +
     `})(document)`
   );
 }

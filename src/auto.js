@@ -19,7 +19,8 @@ function readOptions() {
   const raw = script?.getAttribute('data-glint');
   if (!raw) return {};
   try {
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch (error) {
     console.warn('[glint] could not parse data-glint options; using defaults.', error);
     return {};

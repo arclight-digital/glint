@@ -28,11 +28,22 @@ const NATURAL = {
   'clip-path': 'inset(0 0 0 0)',
 };
 
+/** Every inline property any preset may write, for rescue and orphan cleanup. */
+const RESIDUE = [...Object.keys(NATURAL), 'transform-origin'];
+
+/** WAAPI keyframes require camelCase IDL property names (`clipPath`, not `clip-path`). */
+const toCamel = (prop) => prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+
 /**
- * Every live engine registers its stamp here, so that `data-glint-engine` can
- * be read as two different things: a stamp whose owner is in this set belongs
- * to a running instance and is off limits, and one whose owner is absent is a
- * corpse left by an instance that has since been destroyed.
+ * Every live engine across every copy of glint on the page registers its stamp
+ * here, so that `data-glint-engine` can be read as two different things: a
+ * stamp whose owner is in this set belongs to a running instance and is off
+ * limits, and one whose owner is absent is a corpse left by an instance that
+ * has since been destroyed.
+ *
+ * Sharing this set through `Symbol.for` means two copies of glint on one page
+ * (a duplicated install, a vendored build alongside a bundled one) still
+ * recognise each other's live stamps instead of mistaking them for orphans.
  *
  * The distinction matters because frameworks cache DOM. Turbo snapshots the
  * page before it renders the next one and restores that copy on a back
@@ -40,7 +51,9 @@ const NATURAL = {
  * all. Without this the restored element looks owned, every later `init()`
  * steps around it, and nothing is left alive to un-hide it.
  */
-const LIVE = new Set();
+const LIVE_KEY = Symbol.for('@arclux/glint/live');
+/** @type {Set<string>} */
+const LIVE = globalThis[LIVE_KEY] ?? (globalThis[LIVE_KEY] = new Set());
 
 /* A per-load token, so that two copies of glint on one page (a duplicated
    install, a vendored build alongside a bundled one) cannot mistake each
@@ -83,8 +96,16 @@ export function createEngine(userOptions = {}, resolvePreset) {
    * reach, and each one leaves the set the moment it is revealed.
    */
   const owned = new WeakSet();
+  /** Elements not yet settled (`pending` or `animating`). */
   /** @type {Set<Element>} */
   const pending = new Set();
+  /** Elements in `mode: repeat`, tracked so soft-nav detachment can release them. */
+  /** @type {Set<Element>} */
+  const repeating = new Set();
+  /** Shadow roots claimed via `refresh(shadow)`, held weakly for `destroy()`. */
+  const seenRoots = new WeakSet();
+  /** @type {Set<WeakRef<ParentNode>>} */
+  const shadowRoots = new Set();
   /** @type {Set<() => void>} */
   const teardown = new Set();
 
@@ -99,7 +120,8 @@ export function createEngine(userOptions = {}, resolvePreset) {
   /* Whether the page was entered part-way down — a hash link, or a restored
      scroll position. If so, whatever is already on screen should simply be
      there, not perform an entrance the user did not scroll to trigger. */
-  const landedDeep = Boolean(win.location?.hash || win.scrollY > 0 || root.scrollTop > 0);
+  const isDeep = () => Boolean(win.location?.hash || win.scrollY > 0 || root.scrollTop > 0);
+  let landedDeep = isDeep();
   let initialScan = true;
 
   /* ── preferences ───────────────────────────────────────────────────────── */
@@ -150,8 +172,9 @@ export function createEngine(userOptions = {}, resolvePreset) {
     if (record) {
       clearTimeout(record.timer);
       record.timer = null;
-      record.animation?.cancel();
+      const prev = record.animation;
       record.animation = null;
+      prev?.cancel();
       if (record.hidden) clearHidden(el, record.hidden);
     }
     el.setAttribute(STATE, 'revealed');
@@ -161,6 +184,8 @@ export function createEngine(userOptions = {}, resolvePreset) {
     const { options, hidden, animated, statics } = record;
 
     if (!shouldAnimate() || typeof el.animate !== 'function') {
+      record.state = 'revealed';
+      pending.delete(el);
       revealNow(el);
       return;
     }
@@ -169,30 +194,40 @@ export function createEngine(userOptions = {}, resolvePreset) {
       el.style.setProperty(prop, String(value));
     }
 
+    const from = {};
     const to = {};
-    for (const prop of Object.keys(animated)) to[prop] = NATURAL[prop];
+    for (const [prop, value] of Object.entries(animated)) {
+      const key = toCamel(prop);
+      from[key] = value;
+      to[key] = NATURAL[prop];
+    }
 
     let animation;
     try {
-      animation = el.animate([animated, to], {
+      animation = el.animate([from, to], {
         duration: Math.max(0, options.duration),
         delay: Math.max(0, options.delay + extraDelay),
         easing: options.easing,
         fill: 'both',
       });
     } catch {
+      record.state = 'revealed';
+      pending.delete(el);
       revealNow(el);
       return;
     }
 
     record.animation = animation;
     const settle = () => {
+      if (record.animation !== animation) return;
+      record.state = 'revealed';
+      pending.delete(el);
       // Order matters: drop the inline hidden state *before* releasing the
       // animation's fill, or the element flashes back to hidden for a frame.
       clearHidden(el, hidden);
       for (const prop of Object.keys(statics)) el.style.removeProperty(prop);
-      animation.cancel();
       record.animation = null;
+      animation.cancel();
       el.setAttribute(STATE, 'revealed');
     };
     animation.addEventListener('finish', settle, { once: true });
@@ -201,7 +236,11 @@ export function createEngine(userOptions = {}, resolvePreset) {
     animation.addEventListener(
       'cancel',
       () => {
-        if (record.animation === animation) revealNow(el);
+        if (record.animation === animation) {
+          record.state = 'revealed';
+          pending.delete(el);
+          revealNow(el);
+        }
       },
       { once: true },
     );
@@ -210,13 +249,20 @@ export function createEngine(userOptions = {}, resolvePreset) {
   function reveal(el, { instant = false, extraDelay = 0 } = {}) {
     const record = records.get(el);
     if (!record || record.state === 'revealed') return;
-    record.state = 'revealed';
-    pending.delete(el);
-    clearTimeout(record.timer);
-    record.timer = null;
 
-    if (instant) revealNow(el);
-    else revealAnimated(el, record, extraDelay);
+    if (instant) {
+      record.state = 'revealed';
+      pending.delete(el);
+      clearTimeout(record.timer);
+      record.timer = null;
+      revealNow(el);
+    } else {
+      if (record.state === 'animating') return;
+      record.state = 'animating';
+      clearTimeout(record.timer);
+      record.timer = null;
+      revealAnimated(el, record, extraDelay);
+    }
 
     if (record.options.mode !== 'repeat') {
       record.observer?.unobserve(el);
@@ -224,14 +270,15 @@ export function createEngine(userOptions = {}, resolvePreset) {
     }
   }
 
-  /** Re-hide for `mode: repeat`. Only ever from a fully settled element. */
+  /** Re-hide for `mode: repeat`. */
   function rehide(el) {
     const record = records.get(el);
-    if (!record || record.state !== 'revealed' || !shouldAnimate()) return;
+    if (!record || record.state === 'pending' || !shouldAnimate()) return;
     record.state = 'pending';
     pending.add(el);
-    record.animation?.cancel();
+    const prev = record.animation;
     record.animation = null;
+    prev?.cancel();
     applyHidden(el, record.hidden);
     el.setAttribute(STATE, 'pending');
   }
@@ -242,6 +289,10 @@ export function createEngine(userOptions = {}, resolvePreset) {
       if (record && record.state !== 'revealed') {
         record.state = 'revealed';
         revealNow(el);
+        if (record.options.mode !== 'repeat') {
+          record.observer?.unobserve(el);
+          unwatchProximity(el, record);
+        }
       }
       pending.delete(el);
     }
@@ -254,6 +305,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
    */
   function release(el) {
     pending.delete(el);
+    repeating.delete(el);
     const record = records.get(el);
     if (!record) return;
     if (record.state !== 'revealed') {
@@ -267,22 +319,24 @@ export function createEngine(userOptions = {}, resolvePreset) {
   }
 
   /**
-   * Drop pending elements that have left the document.
+   * Drop tracked elements that have left the document.
    *
    * A soft navigation removes the old page's DOM without telling anyone. The
-   * elements it takes with it are still in `pending` and still observed, and
-   * IntersectionObserver holds its targets strongly — so without this they
-   * accumulate for the lifetime of the tab, one page's worth per navigation.
-   * The forced-reveal ceiling does not catch them either: it arms on
-   * proximity, and a detached element's observer never fires again.
+   * elements it takes with it are still observed, and IntersectionObserver
+   * holds its targets strongly — so without this they accumulate for the
+   * lifetime of the tab, one page's worth per navigation. The forced-reveal
+   * ceiling does not catch them either: it arms on proximity, and a detached
+   * element's observer never fires again.
    *
    * They are revealed rather than merely dropped. A router that re-attaches
    * the same node later must not find it holding an inline `opacity: 0` that
    * nothing is left to remove.
    */
   function dropDetached() {
-    if (!pending.size) return;
     for (const el of [...pending]) {
+      if (!el.isConnected) release(el);
+    }
+    for (const el of [...repeating]) {
       if (!el.isConnected) release(el);
     }
   }
@@ -317,7 +371,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
    * indirection exists to avoid: the ceiling should catch elements that
    * *cannot* intersect, not ones the reader simply has not reached yet.
    *
-   * It watches the element's nearest clipping ancestor rather than the element
+   * It watches the element's outermost clipping ancestor rather than the element
    * itself, because the case being defended against is precisely an element
    * hidden inside `overflow: hidden` — and IntersectionObserver clips a target
    * by its ancestors' overflow, so such an element never reports as
@@ -335,9 +389,13 @@ export function createEngine(userOptions = {}, resolvePreset) {
   function proximityObserver() {
     let observer = proximity.get(null);
     if (!observer) {
+      // `rootMargin: '0px'` rather than a wide pre-arm band: an element that
+      // is still off-screen does not need a forced-reveal rescue yet, and
+      // arming it early force-reveals the next screenful without animation
+      // whenever the reader pauses for `timeout` ms.
       observer = new IntersectionObserver(onNear, {
         root: null,
-        rootMargin: '100% 0px 100% 0px',
+        rootMargin: '0px',
         threshold: 0,
       });
       proximity.set(null, observer);
@@ -354,30 +412,77 @@ export function createEngine(userOptions = {}, resolvePreset) {
    * observed" and suppresses the `observe` call that would arm the next one.
    */
   const watching = new WeakMap();
+  /** Targets currently intersecting the proximity observer. */
+  const nearTargets = new WeakSet();
 
-  /** Is the element in the viewport right now? */
-  function onScreen(el) {
-    const box = el.getBoundingClientRect();
+  /** Is the element in the viewport (and inside `rootEl`, if any) right now? */
+  function onScreen(el, rootEl = null, box = el.getBoundingClientRect()) {
     if (box.width === 0 && box.height === 0) return false;
     const height = win.innerHeight || root.clientHeight;
     const width = win.innerWidth || root.clientWidth;
-    return box.top < height && box.bottom > 0 && box.left < width && box.right > 0;
+    if (!(box.top < height && box.bottom > 0 && box.left < width && box.right > 0)) {
+      return false;
+    }
+    if (rootEl) {
+      const rootBox = rootEl.getBoundingClientRect();
+      return (
+        box.top < rootBox.bottom &&
+        box.bottom > rootBox.top &&
+        box.left < rootBox.right &&
+        box.right > rootBox.left
+      );
+    }
+    return true;
   }
 
-  function clipAncestorOf(el) {
-    let node = el.parentElement;
+  /** Walk up the composed tree, crossing shadow boundaries via `ShadowRoot.host`. */
+  function parentAcrossShadow(node) {
+    if (node.parentElement) return node.parentElement;
+    const rootNode = node.getRootNode?.();
+    return rootNode && rootNode !== doc && rootNode.host ? rootNode.host : null;
+  }
+
+  /**
+   * Find the outermost ancestor that actually clips `el`, plus whether `el` or
+   * any ancestor has `display: none`.
+   *
+   * Choosing the *outermost* real clipper handles nested `overflow: hidden`
+   * (where watching an inner card that is itself clipped by an outer container
+   * would never intersect). Checking actual geometric clipping and skipping
+   * `<body>` stops `body { overflow-x: hidden }` and tall unclipped wrappers
+   * from arming every off-screen child at page load.
+   */
+  function clipInfoOf(el, elBox) {
+    let outermost = null;
+    let hiddenByDisplay = win.getComputedStyle(el).display === 'none';
+    let node = parentAcrossShadow(el);
     while (node && node !== root) {
       const style = win.getComputedStyle(node);
-      if (
-        style.overflow !== 'visible' ||
-        style.contentVisibility === 'auto' ||
-        style.display === 'none'
-      ) {
-        return node;
+      if (style.display === 'none') {
+        hiddenByDisplay = true;
+      } else if (node !== doc.body) {
+        if (style.contentVisibility === 'auto') {
+          outermost = node;
+        } else if (style.overflow !== 'visible') {
+          const ancBox = node.getBoundingClientRect();
+          const clipsY =
+            style.overflowY !== 'visible' &&
+            (ancBox.height === 0 || elBox.bottom > ancBox.bottom + 1 || elBox.top < ancBox.top - 1);
+          const clipsX =
+            style.overflowX !== 'visible' &&
+            (ancBox.width === 0 || elBox.right > ancBox.right + 1 || elBox.left < ancBox.left - 1);
+          if (clipsY || clipsX) outermost = node;
+        }
       }
-      node = node.parentElement;
+      node = parentAcrossShadow(node);
     }
-    return null;
+    return { target: outermost ?? el, hiddenByDisplay };
+  }
+
+  function isUnupgradedCustomElement(el) {
+    const tag = el.localName;
+    const registry = win.customElements;
+    return Boolean(tag.includes('-') && registry && !registry.get(tag));
   }
 
   function watchProximity(el, observer, target) {
@@ -388,10 +493,15 @@ export function createEngine(userOptions = {}, resolvePreset) {
       observer.observe(target);
     }
     group.add(el);
+    // If another element already holds this target observed and it is already
+    // on screen, IntersectionObserver will not re-fire `onNear` for the new
+    // member — arm the ceiling directly.
+    if (nearTargets.has(target)) armTimeout(el);
   }
 
   function unwatchProximity(el, record) {
     const target = record.proximityTarget;
+    if (!target) return;
     const group = watching.get(target);
     if (!group) return;
     group.delete(el);
@@ -402,27 +512,51 @@ export function createEngine(userOptions = {}, resolvePreset) {
     // observed, never armed, and — if it is one that can never intersect —
     // never revealed. Emptying the group and unobserving are one act.
     watching.delete(target);
+    nearTargets.delete(target);
     record.proximity?.unobserve(target);
   }
 
-  function armTimeout(el) {
+  function disarmTimeout(el) {
     const record = records.get(el);
-    if (!record || record.timer || record.state === 'revealed') return;
+    if (!record || !record.timer || record.zeroBox) return;
+    clearTimeout(record.timer);
+    record.timer = null;
+  }
+
+  function armTimeout(el, { zeroBox = false } = {}) {
+    const record = records.get(el);
+    if (!record) return;
+    if (zeroBox) record.zeroBox = true;
+    if (record.timer || record.state !== 'pending') return;
     if (!(record.options.timeout > 0)) return;
     record.timer = setTimeout(() => {
-      // Never intersected despite being within reach: clipped by an
-      // `overflow: hidden` ancestor, inside a collapsed container, or
-      // otherwise unreachable. Show it.
-      reveal(el, { instant: true });
+      record.timer = null;
+      if (record.state !== 'pending') return;
+      // Never intersected despite being on screen. If it is unclipped,
+      // upgraded, and actually in view (e.g. sitting in the bottom `-10%`
+      // dead zone or taller than `threshold`), play the entrance; otherwise
+      // (clipped, display:none, custom scroll container, or un-upgraded custom
+      // element) drop inline styles cleanly without WAAPI interference.
+      const animate =
+        !record.zeroBox &&
+        record.proximityTarget === el &&
+        !isUnupgradedCustomElement(el) &&
+        onScreen(el);
+      reveal(el, { instant: !animate });
     }, record.options.timeout);
   }
 
   function onNear(entries) {
     for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
       const group = watching.get(entry.target);
       if (!group) continue;
-      for (const el of group) armTimeout(el);
+      if (entry.isIntersecting) {
+        nearTargets.add(entry.target);
+        for (const el of group) armTimeout(el);
+      } else {
+        nearTargets.delete(entry.target);
+        for (const el of group) disarmTimeout(el);
+      }
     }
   }
 
@@ -438,7 +572,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
       record.seen = true;
 
       if (entry.isIntersecting) {
-        if (record.state === 'revealed') continue;
+        if (record.state !== 'pending') continue;
         // Note there is no "was it on screen at init" case here. `commit`
         // settles those before it hides anything, because by the time this
         // callback runs the hidden frame has already been painted.
@@ -446,7 +580,10 @@ export function createEngine(userOptions = {}, resolvePreset) {
         continue;
       }
 
-      if (record.state === 'revealed' && record.options.mode === 'repeat') {
+      if (
+        (record.state === 'revealed' || record.state === 'animating') &&
+        record.options.mode === 'repeat'
+      ) {
         rehide(el);
         continue;
       }
@@ -456,7 +593,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
       // scroll will ever bring it into view, so start the clock immediately.
       if (first) {
         const box = entry.boundingClientRect;
-        if (box.width === 0 && box.height === 0) armTimeout(el);
+        if (box.width === 0 && box.height === 0) armTimeout(el, { zeroBox: true });
       }
     }
 
@@ -516,23 +653,31 @@ export function createEngine(userOptions = {}, resolvePreset) {
    */
   function plan(el) {
     if (destroyed || owned.has(el)) return null;
+    let orphan = false;
     if (el.hasAttribute(ENGINE)) {
       // Owned by another *running* engine. init() is idempotent, and two
       // inits must not both hide the same element.
       if (LIVE.has(el.getAttribute(ENGINE))) return null;
-      // Owned by nothing at all: adopt it rather than stepping around it.
-      adoptOrphan(el);
+      // Owned by nothing at all: mark for orphan adoption during `commit` so
+      // `plan` stays purely read-only.
+      orphan = true;
     }
     // Something already revealed it — a previous init, or a bfcache restore
     // that brought the attribute back with the DOM. Do not re-hide it.
-    if (el.getAttribute(STATE) === 'revealed') return { el, settled: true };
+    if (el.getAttribute(STATE) === 'revealed') return { el, settled: true, orphan };
 
     const options = resolveOptions(el, globals);
-    if (engineFor(options) === 'css') return null;
+    // When disabled (`init({ disabled: true })` or `<html data-reveal-disabled>`),
+    // claim and settle even CSS-tier (`scrub` / `engine: 'css'`) elements so
+    // `glint.css` stands down and animates nothing.
+    if (isDisabled()) return { el, settled: true, orphan };
+    if (engineFor(options) === 'css') {
+      return orphan ? { el, handoff: true } : null;
+    }
 
     const preset = resolvePreset(options.preset);
     // An unknown preset must not mean an invisible element.
-    if (!preset) return { el, settled: true };
+    if (!preset) return { el, settled: true, orphan };
 
     const hidden = preset({ distance: options.distance, dir: options.dir });
     const animated = {};
@@ -541,28 +686,44 @@ export function createEngine(userOptions = {}, resolvePreset) {
       if (prop in NATURAL) animated[prop] = value;
       else statics[prop] = value;
     }
+    // `clip-path: inset(100% ...)` zeroes the target's own IntersectionObserver
+    // `intersectionRect`, so applying it inline while pending prevents the
+    // element from ever intersecting. Keep `clip-path` in `animated` for WAAPI
+    // (`fill: 'both'`) and hold the element invisible with `opacity: 0` while
+    // waiting to enter.
+    const pendingStyles = { ...hidden };
+    if ('clip-path' in pendingStyles) {
+      delete pendingStyles['clip-path'];
+      if (!('opacity' in pendingStyles)) pendingStyles.opacity = 0;
+    }
 
     const rootEl = rootFor(options);
+    const elBox = el.getBoundingClientRect();
+    const { target: proximityTarget, hiddenByDisplay } = clipInfoOf(el, elBox);
 
     return {
       el,
       settled: false,
+      orphan,
+      rootEl,
+      hiddenByDisplay,
       record: {
         state: 'pending',
         options,
-        hidden,
+        hidden: pendingStyles,
         animated,
         statics,
-        observer: mainObserver(options, rootEl),
-        proximity: proximityObserver(),
-        proximityTarget: clipAncestorOf(el) ?? el,
+        observer: null,
+        proximity: null,
+        proximityTarget,
         group: staggerGroupOf(el),
         // Measured synchronously, rather than inferred from the observer's
         // first callback. The callback is a frame or more away, and anything
         // scrolled to in that window would otherwise be mistaken for content
         // that was on screen when the page loaded.
-        onScreenAtInit: initialScan && onScreen(el),
+        onScreenAtInit: initialScan && onScreen(el, rootEl, elBox),
         seen: false,
+        zeroBox: false,
         timer: null,
         animation: null,
       },
@@ -570,7 +731,15 @@ export function createEngine(userOptions = {}, resolvePreset) {
   }
 
   function commit(planned) {
-    const { el, settled, record } = planned;
+    const { el, settled, orphan, handoff, rootEl, hiddenByDisplay, record } = planned;
+
+    if (handoff) {
+      adoptOrphan(el);
+      return;
+    }
+
+    if (orphan) adoptOrphan(el);
+
     owned.add(el);
     el.setAttribute(ENGINE, stamp);
 
@@ -591,6 +760,10 @@ export function createEngine(userOptions = {}, resolvePreset) {
       return;
     }
 
+    record.observer = mainObserver(record.options, rootEl);
+    record.proximity = proximityObserver();
+    if (record.options.mode === 'repeat') repeating.add(el);
+
     // Already on screen, on a page entered part-way down: it is simply there,
     // and there is no entrance to play. Settled here, before anything is
     // written, rather than from the observer callback — the callback is a
@@ -601,6 +774,10 @@ export function createEngine(userOptions = {}, resolvePreset) {
     if (record.onScreenAtInit && landedDeep) {
       record.state = 'revealed';
       revealNow(el);
+      if (record.options.mode === 'repeat') {
+        watchProximity(el, record.proximity, record.proximityTarget);
+        observeWhenUpgraded(el, record);
+      }
       return;
     }
 
@@ -609,6 +786,10 @@ export function createEngine(userOptions = {}, resolvePreset) {
     // Proximity first, and unconditionally: it is what arms the ceiling, and
     // the ceiling is what makes the wait below safe to enter.
     watchProximity(el, record.proximity, record.proximityTarget);
+    // An element inside `display: none` never intersects `proximityObserver`,
+    // and an un-upgraded custom element defers `record.observer` — so arm the
+    // ceiling immediately when a `display: none` ancestor was detected.
+    if (hiddenByDisplay) armTimeout(el, { zeroBox: true });
     observeWhenUpgraded(el, record);
   }
 
@@ -646,7 +827,10 @@ export function createEngine(userOptions = {}, resolvePreset) {
     const observe = () => {
       // The definition can take longer to arrive than the element takes to be
       // revealed some other way — the ceiling, a focusin, the kill switch.
-      if (destroyed || record.state === 'revealed') return;
+      // Repeating elements still need observation so exiting the viewport can
+      // re-hide them.
+      if (destroyed || !el.isConnected) return;
+      if (record.state === 'revealed' && record.options.mode !== 'repeat') return;
       record.observer.observe(el);
     };
     if (!tag.includes('-') || !registry || registry.get(tag)) {
@@ -684,7 +868,6 @@ export function createEngine(userOptions = {}, resolvePreset) {
           if (node?.nodeType !== 1) continue;
           if (owned.has(node) && node.getAttribute(STATE) === 'pending') {
             reveal(node, { instant: true });
-            return;
           }
         }
       },
@@ -722,7 +905,16 @@ export function createEngine(userOptions = {}, resolvePreset) {
     });
 
     if (doc.readyState === 'loading') {
-      listen(doc, 'DOMContentLoaded', () => refresh(), { once: true });
+      listen(
+        doc,
+        'DOMContentLoaded',
+        () => {
+          landedDeep = landedDeep || isDeep();
+          refresh();
+          initialScan = false;
+        },
+        { once: true },
+      );
     }
   }
 
@@ -742,29 +934,35 @@ export function createEngine(userOptions = {}, resolvePreset) {
     el.removeAttribute(ENGINE);
     if (el.getAttribute(STATE) === 'revealed') return;
     el.removeAttribute(STATE);
-    for (const prop of Object.keys(NATURAL)) el.style.removeProperty(prop);
+    for (const prop of RESIDUE) el.style.removeProperty(prop);
   }
 
   /** Last resort for a single element: strip anything that could hide it. */
   function rescue(el) {
     try {
       el.setAttribute(STATE, 'revealed');
-      for (const prop of Object.keys(NATURAL)) el.style.removeProperty(prop);
+      for (const prop of RESIDUE) el.style.removeProperty(prop);
     } catch {
       /* nothing further to try */
     }
   }
 
-  function refresh(within) {
-    if (destroyed) return;
-    // Claiming new content is exactly when old content tends to have just
-    // been swapped out, so this is the natural place to sweep.
-    dropDetached();
-    const scope = within ?? doc;
-    const found = scope.querySelectorAll(globals.selector ?? DEFAULTS.selector);
+  function trackScopeRoot(scope) {
+    const rootNode = scope.getRootNode?.();
+    if (
+      rootNode &&
+      rootNode !== doc &&
+      typeof rootNode.querySelectorAll === 'function' &&
+      !seenRoots.has(rootNode)
+    ) {
+      seenRoots.add(rootNode);
+      if (typeof WeakRef === 'function') shadowRoots.add(new WeakRef(rootNode));
+    }
+  }
 
+  function claimAll(elements) {
     const planned = [];
-    for (const el of found) {
+    for (const el of elements) {
       try {
         const result = plan(el);
         if (result) planned.push(result);
@@ -780,27 +978,54 @@ export function createEngine(userOptions = {}, resolvePreset) {
         rescue(result.el);
       }
     }
+  }
+
+  function disarm() {
+    if (doc.readyState === 'loading') return;
+    if (root.hasAttribute(ARM)) {
+      clearTimeout(root._glintArm);
+      root._glintArm = null;
+      root.removeAttribute(ARM);
+    }
+  }
+
+  function refresh(within) {
+    if (destroyed) return;
+    // Claiming new content is exactly when old content tends to have just
+    // been swapped out, so this is the natural place to sweep.
+    dropDetached();
+    const scope = within ?? doc;
+    trackScopeRoot(scope);
+    const selector = globals.selector ?? DEFAULTS.selector;
+    const found = [];
+    if (scope.nodeType === 1 && scope.matches?.(selector)) found.push(scope);
+    for (const el of scope.querySelectorAll(selector)) found.push(el);
+    claimAll(found);
 
     // Whatever armed the pre-hide — `armSnippet()` on a full load, `arm()`
     // before a soft navigation — has done its job: from here the JS tier owns
     // the hidden state. Disarming here rather than in `start()` is what lets a
     // long-lived engine cover a swap it was never restarted for.
-    if (root.hasAttribute(ARM)) root.removeAttribute(ARM);
+    disarm();
   }
 
   function observeMutations() {
+    const selector = globals.selector ?? DEFAULTS.selector;
     const observer = new MutationObserver((mutations) => {
+      if (destroyed) return;
       let removed = false;
+      const found = new Set();
       for (const mutation of mutations) {
         if (mutation.removedNodes.length) removed = true;
         for (const node of mutation.addedNodes) {
           if (node.nodeType !== 1) continue;
-          if (node.matches?.(globals.selector ?? DEFAULTS.selector)) {
-            const result = plan(node);
-            if (result) commit(result);
-          }
-          refresh(node);
+          if (node.matches?.(selector)) found.add(node);
+          for (const el of node.querySelectorAll(selector)) found.add(el);
         }
+      }
+      if (found.size) {
+        claimAll(found);
+        disarm();
       }
       // A removal with nothing added alongside it — a router tearing the old
       // page down before fetching the next one — reaches no `refresh`, so it
@@ -821,6 +1046,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
     for (const fn of teardown) fn();
     teardown.clear();
     revealAll();
+    repeating.clear();
     // Hand the elements back. They keep `data-glint-state="revealed"`, which
     // is what stops the CSS tier from picking them up and animating something
     // that is already on screen.
@@ -828,15 +1054,24 @@ export function createEngine(userOptions = {}, resolvePreset) {
     // Only this instance's own stamps: a sibling engine that is still running
     // needs its claims left intact, or the CSS tier picks up elements it is
     // holding hidden and animates them out from under it.
-    for (const el of doc.querySelectorAll(`[${ENGINE}="${stamp}"]`)) {
+    const query = `[${ENGINE}="${stamp}"]`;
+    for (const el of doc.querySelectorAll(query)) {
       el.removeAttribute(ENGINE);
     }
+    for (const ref of shadowRoots) {
+      const rootNode = ref.deref();
+      if (!rootNode) continue;
+      for (const el of rootNode.querySelectorAll(query)) {
+        el.removeAttribute(ENGINE);
+      }
+    }
+    shadowRoots.clear();
   }
 
   function start() {
     installListeners();
     refresh();
-    initialScan = false;
+    if (doc.readyState !== 'loading') initialScan = false;
     if (globals.observeMutations) observeMutations();
   }
 

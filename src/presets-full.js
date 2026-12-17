@@ -10,7 +10,12 @@
 import { corePresets, coreAliases, makeResolver } from './presets.js';
 
 const t = (x, y) => `translate3d(${x}, ${y}, 0)`;
-const neg = (d) => (d.startsWith('-') ? d.slice(1) : `-${d}`);
+const neg = (d) => {
+  const s = String(d).trim();
+  if (/^-?[\d.]/.test(s)) return s.startsWith('-') ? s.slice(1) : `-${s}`;
+  if (/^\+[\d.]/.test(s)) return `-${s.slice(1)}`;
+  return `calc(-1 * ${s})`;
+};
 
 /** @type {Record<string, import('./presets.js').Preset>} */
 export const fullPresets = {
@@ -80,6 +85,8 @@ export const fullAliases = {
   'slide-down': 'slide-from-above',
   'slide-left': 'slide-from-left',
   'slide-right': 'slide-from-right',
+  'slide-start': 'slide-from-start',
+  'slide-end': 'slide-from-end',
   'flip-up': 'flip-from-below',
   'flip-down': 'flip-from-above',
   'wipe-up': 'wipe-from-below',

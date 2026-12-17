@@ -38,11 +38,11 @@
       [data-reveal]:not([data-glint-engine], [data-glint-state='revealed']) {
       animation: glint-fade linear both;
       animation-timeline: view();
-      animation-range: entry 0% cover 30%;
-      animation-delay: var(--reveal-delay, 0ms);
+      animation-range: entry 0% entry 100%;
     }
 
     :root:not([data-reveal-disabled]) {
+      [data-reveal='']:not([data-glint-engine], [data-glint-state='revealed']),
       [data-reveal='fade-from-below']:not([data-glint-engine], [data-glint-state='revealed']),
       [data-reveal='fade-up']:not([data-glint-engine], [data-glint-state='revealed']) {
         animation-name: glint-from-below;
@@ -67,6 +67,22 @@
       [data-reveal='fade-end']:not([data-glint-engine], [data-glint-state='revealed']) {
         animation-name: glint-from-end;
       }
+
+      /* The logical pair mirrors on any RTL element or subtree, not only `:root`. */
+      [data-reveal='fade-from-start']:dir(rtl):not(
+          [data-glint-engine],
+          [data-glint-state='revealed']
+        ),
+      [data-reveal='fade-start']:dir(rtl):not([data-glint-engine], [data-glint-state='revealed']) {
+        animation-name: glint-from-end;
+      }
+      [data-reveal='fade-from-end']:dir(rtl):not(
+          [data-glint-engine],
+          [data-glint-state='revealed']
+        ),
+      [data-reveal='fade-end']:dir(rtl):not([data-glint-engine], [data-glint-state='revealed']) {
+        animation-name: glint-from-start;
+      }
     }
   }
 }
@@ -79,25 +95,25 @@
 @keyframes glint-from-below {
   from {
     opacity: 0;
-    transform: translate3d(0, var(--reveal-distance), 0);
+    transform: translate3d(0, var(--reveal-distance, 24px), 0);
   }
 }
 @keyframes glint-from-above {
   from {
     opacity: 0;
-    transform: translate3d(0, calc(-1 * var(--reveal-distance)), 0);
+    transform: translate3d(0, calc(-1 * var(--reveal-distance, 24px)), 0);
   }
 }
 @keyframes glint-from-left {
   from {
     opacity: 0;
-    transform: translate3d(calc(-1 * var(--reveal-distance)), 0, 0);
+    transform: translate3d(calc(-1 * var(--reveal-distance, 24px)), 0, 0);
   }
 }
 @keyframes glint-from-right {
   from {
     opacity: 0;
-    transform: translate3d(var(--reveal-distance), 0, 0);
+    transform: translate3d(var(--reveal-distance, 24px), 0, 0);
   }
 }
 
@@ -106,24 +122,14 @@
 @keyframes glint-from-start {
   from {
     opacity: 0;
-    transform: translate3d(calc(-1 * var(--reveal-distance)), 0, 0);
+    transform: translate3d(calc(-1 * var(--reveal-distance, 24px)), 0, 0);
   }
 }
 @keyframes glint-from-end {
   from {
     opacity: 0;
-    transform: translate3d(var(--reveal-distance), 0, 0);
+    transform: translate3d(var(--reveal-distance, 24px), 0, 0);
   }
-}
-:root:dir(rtl)
-  [data-reveal='fade-from-start']:not([data-glint-engine], [data-glint-state='revealed']),
-:root:dir(rtl) [data-reveal='fade-start']:not([data-glint-engine], [data-glint-state='revealed']) {
-  animation-name: glint-from-end;
-}
-:root:dir(rtl)
-  [data-reveal='fade-from-end']:not([data-glint-engine], [data-glint-state='revealed']),
-:root:dir(rtl) [data-reveal='fade-end']:not([data-glint-engine], [data-glint-state='revealed']) {
-  animation-name: glint-from-start;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────

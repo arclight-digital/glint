@@ -35,6 +35,8 @@ export type FullPresetName =
   | 'slide-down'
   | 'slide-left'
   | 'slide-right'
+  | 'slide-start'
+  | 'slide-end'
   | 'flip-from-below'
   | 'flip-from-above'
   | 'flip-up'
@@ -77,8 +79,8 @@ export interface GlintOptions {
   stagger?: number | string;
   /** Custom scroll container, as an element or a selector. */
   root?: Element | string | null;
-  /** ms before an element that cannot intersect is revealed anyway. 0 disables. */
-  timeout?: number;
+  /** ms (or a CSS time string) before an element that cannot intersect is revealed anyway. 0 disables. */
+  timeout?: number | string;
   /** What to look for. */
   selector?: string;
   /** Force a tier. `auto` picks per element. */

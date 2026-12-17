@@ -15,22 +15,14 @@
  */
 
 export const glintCssText = `
-:host {
-  --reveal-duration: var(--duration-enter, 500ms);
-  --reveal-easing: var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-  --reveal-distance: 24px;
-  --reveal-delay: 0ms;
-  --reveal-stagger: 0ms;
-}
-
 @supports (animation-timeline: view()) {
   @media not (prefers-reduced-motion: reduce) {
     [data-reveal]:not([data-glint-engine], [data-glint-state='revealed']) {
       animation: glint-fade linear both;
       animation-timeline: view();
-      animation-range: entry 0% cover 30%;
-      animation-delay: var(--reveal-delay, 0ms);
+      animation-range: entry 0% entry 100%;
     }
+    [data-reveal='']:not([data-glint-engine], [data-glint-state='revealed']),
     [data-reveal='fade-from-below']:not([data-glint-engine], [data-glint-state='revealed']),
     [data-reveal='fade-up']:not([data-glint-engine], [data-glint-state='revealed']) { animation-name: glint-from-below; }
     [data-reveal='fade-from-above']:not([data-glint-engine], [data-glint-state='revealed']),
@@ -43,36 +35,36 @@ export const glintCssText = `
     [data-reveal='fade-start']:not([data-glint-engine], [data-glint-state='revealed']) { animation-name: glint-from-start; }
     [data-reveal='fade-from-end']:not([data-glint-engine], [data-glint-state='revealed']),
     [data-reveal='fade-end']:not([data-glint-engine], [data-glint-state='revealed']) { animation-name: glint-from-end; }
+
+    [data-reveal='fade-from-start']:dir(rtl):not([data-glint-engine], [data-glint-state='revealed']),
+    [data-reveal='fade-start']:dir(rtl):not([data-glint-engine], [data-glint-state='revealed']) {
+      animation-name: glint-from-end;
+    }
+    [data-reveal='fade-from-end']:dir(rtl):not([data-glint-engine], [data-glint-state='revealed']),
+    [data-reveal='fade-end']:dir(rtl):not([data-glint-engine], [data-glint-state='revealed']) {
+      animation-name: glint-from-start;
+    }
   }
 }
 
 @keyframes glint-fade { from { opacity: 0; } }
 @keyframes glint-from-below {
-  from { opacity: 0; transform: translate3d(0, var(--reveal-distance), 0); }
+  from { opacity: 0; transform: translate3d(0, var(--reveal-distance, 24px), 0); }
 }
 @keyframes glint-from-above {
-  from { opacity: 0; transform: translate3d(0, calc(-1 * var(--reveal-distance)), 0); }
+  from { opacity: 0; transform: translate3d(0, calc(-1 * var(--reveal-distance, 24px)), 0); }
 }
 @keyframes glint-from-left {
-  from { opacity: 0; transform: translate3d(calc(-1 * var(--reveal-distance)), 0, 0); }
+  from { opacity: 0; transform: translate3d(calc(-1 * var(--reveal-distance, 24px)), 0, 0); }
 }
 @keyframes glint-from-right {
-  from { opacity: 0; transform: translate3d(var(--reveal-distance), 0, 0); }
+  from { opacity: 0; transform: translate3d(var(--reveal-distance, 24px), 0, 0); }
 }
 @keyframes glint-from-start {
-  from { opacity: 0; transform: translate3d(calc(-1 * var(--reveal-distance)), 0, 0); }
+  from { opacity: 0; transform: translate3d(calc(-1 * var(--reveal-distance, 24px)), 0, 0); }
 }
 @keyframes glint-from-end {
-  from { opacity: 0; transform: translate3d(var(--reveal-distance), 0, 0); }
-}
-
-:host(:dir(rtl)) [data-reveal='fade-from-start']:not([data-glint-engine], [data-glint-state='revealed']),
-:host(:dir(rtl)) [data-reveal='fade-start']:not([data-glint-engine], [data-glint-state='revealed']) {
-  animation-name: glint-from-end;
-}
-:host(:dir(rtl)) [data-reveal='fade-from-end']:not([data-glint-engine], [data-glint-state='revealed']),
-:host(:dir(rtl)) [data-reveal='fade-end']:not([data-glint-engine], [data-glint-state='revealed']) {
-  animation-name: glint-from-start;
+  from { opacity: 0; transform: translate3d(var(--reveal-distance, 24px), 0, 0); }
 }
 
 @media print {
@@ -85,12 +77,34 @@ export const glintCssText = `
   }
 }
 
+/* Kept as separate rules: \`:host-context()\` is Chromium-only, so combining it
+   with \`:host()\` in one selector list would make Safari and Firefox drop both. */
+:host([data-reveal-disabled]) [data-reveal] {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+  clip-path: none !important;
+}
+
 :host-context([data-reveal-disabled]) [data-reveal] {
   animation: none !important;
   opacity: 1 !important;
   transform: none !important;
   filter: none !important;
   clip-path: none !important;
+}
+
+@media not (prefers-reduced-motion: reduce) {
+  :host([data-glint-arm]:not([data-reveal-disabled]))
+    [data-reveal]:not([data-glint-state='revealed']) {
+    opacity: 0;
+  }
+
+  :host-context([data-glint-arm]:not([data-reveal-disabled]))
+    [data-reveal]:not([data-glint-state='revealed']) {
+    opacity: 0;
+  }
 }
 `;
 

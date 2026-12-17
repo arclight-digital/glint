@@ -33,8 +33,13 @@
 
 const t = (x, y) => ({ transform: `translate3d(${x}, ${y}, 0)` });
 
-/** Negate a CSS length without parsing it. */
-const neg = (d) => (d.startsWith('-') ? d.slice(1) : `-${d}`);
+/** Negate a CSS length without assuming pixels, including CSS math/var functions. */
+const neg = (d) => {
+  const s = String(d).trim();
+  if (/^-?[\d.]/.test(s)) return s.startsWith('-') ? s.slice(1) : `-${s}`;
+  if (/^\+[\d.]/.test(s)) return `-${s.slice(1)}`;
+  return `calc(-1 * ${s})`;
+};
 
 /** @type {Record<string, Preset>} */
 export const corePresets = {
@@ -84,7 +89,8 @@ export const coreAliases = {
 export function makeResolver(presets, aliases, hint = '') {
   const warned = new Set();
   return (name) => {
-    const preset = presets[aliases[name] ?? name];
+    const resolved = Object.hasOwn(aliases, name) ? aliases[name] : name;
+    const preset = Object.hasOwn(presets, resolved) ? presets[resolved] : undefined;
     if (!preset && !warned.has(name)) {
       warned.add(name);
       console.warn(`[glint] unknown preset ${JSON.stringify(name)} — nothing will animate.${hint}`);

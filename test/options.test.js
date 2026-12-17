@@ -22,19 +22,27 @@ describe('glint / option parsing', () => {
 
   it('reads CSS time units', () => {
     expect(parseTime('200ms')).to.equal(200);
+    expect(parseTime('200MS')).to.equal(200);
+    expect(parseTime('+200ms')).to.equal(200);
     expect(parseTime('0.4s')).to.equal(400);
+    expect(parseTime('1e2ms')).to.equal(100);
   });
 
   it('returns undefined for junk, so the layer below still wins', () => {
     expect(parseTime('soon')).to.equal(undefined);
+    expect(parseTime('1.2.3ms')).to.equal(undefined);
     expect(parseTime('')).to.equal(undefined);
     expect(parseTime(null)).to.equal(undefined);
     expect(parseThreshold('most')).to.equal(undefined);
+    expect(parseThreshold('50%')).to.equal(undefined);
+    expect(parseThreshold('0.5abc')).to.equal(undefined);
   });
 
   it('accepts the threshold words', () => {
     expect(parseThreshold('some')).to.equal(0);
     expect(parseThreshold('all')).to.equal(1);
+    expect(parseThreshold(' all ')).to.equal(1);
+    expect(parseThreshold('SOME')).to.equal(0);
     expect(parseThreshold(0.5)).to.equal(0.5);
   });
 
@@ -93,6 +101,38 @@ describe('glint / option precedence', () => {
     expect(resolveEasing('linear(0, 0.4, 1)')).to.equal('linear(0, 0.4, 1)');
     expect(resolveEasing('')).to.equal(EASINGS.out);
   });
+
+  it('normalises CSS time strings, threshold words, and undefined keys in init() options', () => {
+    const host = mount('<div data-reveal=" fade-up " style="--reveal-duration: 900ms"></div>');
+    const el = host.firstElementChild;
+    const options = resolveOptions(el, {
+      duration: '400ms',
+      delay: '0.2s',
+      stagger: '60ms',
+      threshold: 'some',
+      timeout: '2s',
+      easing: undefined,
+      preset: undefined,
+    });
+    expect(options.preset).to.equal('fade-up');
+    expect(options.duration).to.equal(400);
+    expect(options.delay).to.equal(200);
+    expect(options.stagger).to.equal(60);
+    expect(options.threshold).to.equal(0);
+    expect(options.timeout).to.equal(2000);
+    expect(options.easing).to.equal(EASINGS.out);
+  });
+
+  it('falls back to CSS and defaults when init() passes explicit undefined', () => {
+    const host = mount('<div data-reveal="   " style="--reveal-duration: 750ms"></div>');
+    const options = resolveOptions(host.firstElementChild, {
+      duration: undefined,
+      timeout: undefined,
+    });
+    expect(options.preset).to.equal(DEFAULTS.preset);
+    expect(options.duration).to.equal(750);
+    expect(options.timeout).to.equal(DEFAULTS.timeout);
+  });
 });
 
 describe('glint / presets', () => {
@@ -126,12 +166,32 @@ describe('glint / presets', () => {
   it('negates a distance without assuming pixels', () => {
     const rem = corePresets['fade-from-above']({ distance: '2rem', dir: 'ltr' });
     expect(rem.transform).to.equal('translate3d(0, -2rem, 0)');
+    const cssVar = corePresets['fade-from-above']({ distance: 'var(--space-4)', dir: 'ltr' });
+    expect(cssVar.transform).to.equal('translate3d(0, calc(-1 * var(--space-4)), 0)');
+    const calcDist = corePresets['fade-from-left']({ distance: 'calc(1rem + 8px)', dir: 'ltr' });
+    expect(calcDist.transform).to.equal('translate3d(calc(-1 * calc(1rem + 8px)), 0, 0)');
+    const plusDist = corePresets['fade-from-above']({ distance: '+24px', dir: 'ltr' });
+    expect(plusDist.transform).to.equal('translate3d(0, -24px, 0)');
   });
 
   it('keeps the core presets out of the core bundle only when unused', () => {
     expect(resolveCorePreset('zoom-in')).to.equal(undefined);
     expect(resolveFullPreset('zoom-in')).to.be.a('function');
     expect(resolveFullPreset('fade-up')).to.be.a('function');
+    expect(resolveFullPreset('slide-start')).to.be.a('function');
+    expect(resolveFullPreset('slide-end')).to.be.a('function');
+  });
+
+  it('does not resolve Object.prototype properties as presets', () => {
+    const resolve = makeResolver(corePresets, Object.create(null));
+    const original = console.warn;
+    console.warn = () => {};
+    try {
+      expect(resolve('toString')).to.equal(undefined);
+      expect(resolve('constructor')).to.equal(undefined);
+    } finally {
+      console.warn = original;
+    }
   });
 
   it('warns once per unknown name, and points a core-bundle miss at /full', () => {
@@ -185,5 +245,30 @@ describe('glint / spring sampling', () => {
 
     expect(critical.duration).to.be.lessThan(bouncy.duration);
     expect(critical.duration).to.be.lessThan(sluggish.duration);
+  });
+
+  it('settles smoothly for heavily overdamped springs without snapping or overflowing', () => {
+    const d60 = spring({ stiffness: 180, damping: 60 });
+    const d65 = spring({ stiffness: 180, damping: 65 });
+    const d100 = spring({ stiffness: 180, damping: 100 });
+    const extreme = spring({ stiffness: 50000, damping: 4000 });
+
+    expect(d65.duration).to.be.greaterThan(d60.duration);
+    expect(d100.duration).to.be.greaterThan(d65.duration);
+    expect(extreme.easing).not.to.contain('NaN');
+    expect(extreme.duration).to.be.greaterThan(100);
+
+    const lastBeforeOne = (s) =>
+      Number.parseFloat(s.easing.slice('linear('.length, -1).split(',').at(-2));
+    expect(lastBeforeOne(d65)).to.be.greaterThan(0.99);
+    expect(lastBeforeOne(d100)).to.be.greaterThan(0.99);
+    expect(lastBeforeOne(extreme)).to.be.greaterThan(0.99);
+  });
+
+  it('handles invalid spring parameters without emitting NaN', () => {
+    const bad = spring({ stiffness: 0, mass: -1, damping: -5, samples: 0 });
+    expect(bad.easing).to.match(/^linear\(0, .*1\)$/);
+    expect(bad.easing).not.to.contain('NaN');
+    expect(bad.duration).to.be.greaterThan(0);
   });
 });

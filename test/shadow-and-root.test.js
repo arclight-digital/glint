@@ -98,6 +98,41 @@ describe('glint / shadow DOM', () => {
     // `:root` never matches inside a shadow root, so it must not appear.
     expect(glintCssText).not.to.contain(':root');
   });
+
+  it('does not clobber --reveal-* tokens inherited from the host', () => {
+    const { host, shadow } = shadowHost('<div data-reveal="fade-up">a</div>');
+    host.style.setProperty('--reveal-distance', '64px');
+    shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, glintStyles];
+
+    const el = shadow.querySelector('[data-reveal]');
+    expect(getComputedStyle(el).getPropertyValue('--reveal-distance').trim()).to.equal('64px');
+  });
+
+  it('strips data-glint-engine from shadow elements on destroy()', async () => {
+    const { shadow } = shadowHost('<div data-reveal="fade">a</div>');
+    const el = shadow.querySelector('[data-reveal]');
+    const controller = init();
+
+    controller.refresh(shadow);
+    expect(el.hasAttribute('data-glint-engine')).to.equal(true);
+
+    controller.destroy();
+    expect(el.hasAttribute('data-glint-engine')).to.equal(false);
+    expect(isRevealed(el)).to.equal(true);
+  });
+
+  it('reveals shadow content clipped by a light-DOM overflow:hidden ancestor', async () => {
+    const outer = mount('<div style="height: 40px; overflow: hidden"><div></div></div>');
+    const hostEl = outer.firstElementChild.firstElementChild;
+    const shadow = hostEl.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<div style="margin-top: 400px"><div data-reveal="fade">clipped</div></div>';
+    const el = shadow.querySelector('[data-reveal]');
+    const controller = track(init({ timeout: 120 }));
+
+    controller.refresh(shadow);
+    await waitFor(() => isRevealed(el), 1500, 'shadow clipped reveal');
+    expect(opacityOf(el)).to.equal('1');
+  });
 });
 
 describe('glint / a custom scroll root', () => {

@@ -1,7 +1,8 @@
 import { expect } from '@esm-bundle/chai';
 
+import { init } from '../src/index.js';
 import '../src/element.js';
-import { mount, cleanup, waitFor, settled, isRevealed } from './helpers.js';
+import { mount, track, cleanup, waitFor, settled, isRevealed } from './helpers.js';
 
 const opacityOf = (el) => getComputedStyle(el).opacity;
 
@@ -105,5 +106,30 @@ describe('glint / <arc-reveal>', () => {
 
     el.removeAttribute('delay');
     expect(el.hasAttribute('data-reveal-delay')).to.equal(false);
+  });
+
+  it('does not hijack plain [data-reveal] elements on the page', () => {
+    const host = mount(`
+      <div data-reveal="fade" id="plain">plain</div>
+      <arc-reveal preset="fade">wrapped</arc-reveal>
+    `);
+    const plain = host.querySelector('#plain');
+    expect(plain.hasAttribute('data-glint-engine'), 'plain element unclaimed').to.equal(false);
+
+    track(init({ duration: 180 }));
+    expect(plain.hasAttribute('data-glint-engine'), 'claimed by consumer init()').to.equal(true);
+  });
+
+  it('preserves explicit data-reveal-* attributes written on <arc-reveal>', () => {
+    const host = mount('<arc-reveal data-reveal-delay="220">a</arc-reveal>');
+    expect(host.firstElementChild.getAttribute('data-reveal-delay')).to.equal('220');
+  });
+
+  it('lays out as a block inside a shadow root', () => {
+    const host = mount('<div></div>').firstElementChild;
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<arc-reveal preset="fade">inside shadow</arc-reveal>';
+    const el = shadow.querySelector('arc-reveal');
+    expect(getComputedStyle(el).display).to.equal('block');
   });
 });

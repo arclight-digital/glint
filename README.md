@@ -97,7 +97,7 @@ The fourth row is the one that produces permanently invisible content
 elsewhere. Arming a timeout at observe time would force-reveal a whole long
 page 3s after load, so it arms on proximity — but IntersectionObserver clips a
 target by its ancestors' overflow, so an element inside `overflow: hidden` never
-reports as near however large the `rootMargin`. glint watches the nearest
+reports as near however large the `rootMargin`. glint watches the outermost
 **clipping ancestor** instead. Elements with no layout box at all are detected
 from their zero-area geometry and start the clock immediately.
 
@@ -339,7 +339,7 @@ ESM only, types shipped, side-effect-free except `init()`.
 
 | Entry                     | Contents                                |
 | ------------------------- | --------------------------------------- |
-| `@arclux/glint`           | `init()`, `arm()`, fade and slide       |
+| `@arclux/glint`           | `init()`, `arm()`, directional fades    |
 | `@arclux/glint/full`      | every preset                            |
 | `@arclux/glint/auto`      | auto-init on DOM ready, `window.glint`  |
 | `@arclux/glint/element`   | registers `<arc-reveal>`                |

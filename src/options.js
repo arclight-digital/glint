@@ -72,11 +72,11 @@ export function parseTime(value) {
   if (value == null || value === '') return undefined;
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
   const text = String(value).trim();
-  const match = /^(-?[\d.]+)(ms|s)?$/.exec(text);
+  const match = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(ms|s)?$/i.exec(text);
   if (!match) return undefined;
-  const n = Number.parseFloat(match[1]);
+  const n = Number.parseFloat(text);
   if (!Number.isFinite(n)) return undefined;
-  return match[2] === 's' ? n * 1000 : n;
+  return match[1]?.toLowerCase() === 's' ? n * 1000 : n;
 }
 
 /**
@@ -87,10 +87,16 @@ export function parseTime(value) {
  * @returns {number|undefined}
  */
 export function parseThreshold(value) {
-  if (value == null || value === '') return undefined;
-  if (value === 'some') return 0;
-  if (value === 'all') return 1;
-  const n = typeof value === 'number' ? value : Number.parseFloat(String(value));
+  if (value == null) return undefined;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : undefined;
+  }
+  const text = String(value).trim();
+  if (text === '') return undefined;
+  const lower = text.toLowerCase();
+  if (lower === 'some') return 0;
+  if (lower === 'all') return 1;
+  const n = Number(text);
   if (!Number.isFinite(n)) return undefined;
   return Math.min(1, Math.max(0, n));
 }
@@ -139,7 +145,7 @@ export function readCssLayer(el) {
  */
 export function readDataLayer(el) {
   const options = {};
-  const preset = el.getAttribute('data-reveal');
+  const preset = el.getAttribute('data-reveal')?.trim();
   if (preset) options.preset = preset;
 
   for (const [attr, name] of Object.entries(DATA_ATTRS)) {
@@ -158,6 +164,31 @@ export function readDataLayer(el) {
   return options;
 }
 
+/** Non-string options passed straight through from `init()`. */
+const PASSTHROUGH = new Set(['root', 'observeMutations', 'disabled', 'document', 'selector']);
+
+/**
+ * Normalise the layer-3 (`init()`) options so CSS time strings, threshold
+ * keywords, and explicit `undefined` keys behave the same as the other layers.
+ *
+ * @param {Partial<typeof DEFAULTS>} globals
+ * @returns {Record<string, unknown>}
+ */
+function normalizeGlobals(globals) {
+  const out = {};
+  if (!globals) return out;
+  for (const [name, raw] of Object.entries(globals)) {
+    if (raw === undefined) continue;
+    if (PASSTHROUGH.has(name)) {
+      out[name] = raw;
+      continue;
+    }
+    const value = coerce(name, raw);
+    if (value !== undefined) out[name] = value;
+  }
+  return out;
+}
+
 /**
  * Compose all four layers for one element.
  *
@@ -167,7 +198,7 @@ export function readDataLayer(el) {
  */
 export function resolveOptions(el, globals) {
   const { options: css, dir } = readCssLayer(el);
-  const resolved = { ...DEFAULTS, ...css, ...globals, ...readDataLayer(el) };
+  const resolved = { ...DEFAULTS, ...css, ...normalizeGlobals(globals), ...readDataLayer(el) };
   resolved.easing = resolveEasing(resolved.easing);
   resolved.dir = dir;
   return resolved;
@@ -175,12 +206,12 @@ export function resolveOptions(el, globals) {
 
 /**
  * The stagger group an element belongs to: the nearest ancestor that declares
- * one, falling back to the element's parent so that a global `stagger` option
- * still groups siblings rather than the whole page.
+ * one, falling back to the element's parent (including a shadow root) so that
+ * a global `stagger` option still groups siblings rather than the whole page.
  *
  * @param {Element} el
- * @returns {Element|null}
+ * @returns {Node|null}
  */
 export function staggerGroupOf(el) {
-  return el.parentElement?.closest('[data-reveal-stagger]') ?? el.parentElement;
+  return el.parentElement?.closest('[data-reveal-stagger]') ?? el.parentElement ?? el.parentNode;
 }

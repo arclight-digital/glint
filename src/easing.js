@@ -28,6 +28,7 @@ export const EASINGS = {
 };
 
 const SETTLE = 0.001;
+const MAX_DURATION = 4;
 
 /**
  * Sample a spring into a CSS `linear()` easing.
@@ -41,39 +42,57 @@ const SETTLE = 0.001;
  * @returns {{ easing: string, duration: number }} duration in ms
  */
 export function spring(config = {}) {
-  const { stiffness = 180, damping = 20, mass = 1, velocity = 0, samples = 48 } = config;
+  let { stiffness = 180, damping = 20, mass = 1, velocity = 0, samples = 48 } = config ?? {};
+  if (!Number.isFinite(stiffness) || stiffness <= 0) stiffness = 180;
+  if (!Number.isFinite(mass) || mass <= 0) mass = 1;
+  if (!Number.isFinite(damping) || damping < 0) damping = 20;
+  if (!Number.isFinite(velocity)) velocity = 0;
+  samples = Number.isFinite(samples) && samples >= 1 ? Math.round(samples) : 48;
 
   const w0 = Math.sqrt(stiffness / mass);
   const zeta = damping / (2 * Math.sqrt(stiffness * mass));
+  const alpha = zeta * w0;
 
   // Displacement from the resting position, starting at 1 and decaying to 0.
+  // Also compute an analytic upper bound on the settling time (capped at
+  // MAX_DURATION) so walking backward from it finds the last time the curve
+  // exceeds SETTLE — never stopping early on an underdamped zero-crossing and
+  // never falling short on a slow overdamped tail.
   let displacement;
-  if (zeta < 1) {
+  let upper = MAX_DURATION;
+
+  if (Math.abs(zeta - 1) < 1e-7) {
+    const b = w0 - velocity;
+    displacement = (t) => Math.exp(-w0 * t) * (1 + b * t);
+  } else if (zeta < 1) {
     const wd = w0 * Math.sqrt(1 - zeta * zeta);
-    const c = (zeta * w0 - velocity) / wd;
-    displacement = (t) => Math.exp(-zeta * w0 * t) * (Math.cos(wd * t) + c * Math.sin(wd * t));
-  } else if (zeta === 1) {
-    displacement = (t) => Math.exp(-w0 * t) * (1 + (w0 - velocity) * t);
+    const c = (alpha - velocity) / wd;
+    displacement = (t) => Math.exp(-alpha * t) * (Math.cos(wd * t) + c * Math.sin(wd * t));
+    if (alpha > 0) {
+      const amp = Math.hypot(1, c);
+      upper = Math.min(MAX_DURATION, Math.max(0, Math.log(amp / SETTLE) / alpha));
+    }
   } else {
     const wd = w0 * Math.sqrt(zeta * zeta - 1);
-    const a = (zeta * w0 - velocity + wd) / (2 * wd);
+    const r1 = -alpha + wd; // slow root (< 0)
+    const r2 = -alpha - wd; // fast root (< 0)
+    const a = (alpha - velocity + wd) / (2 * wd);
     const b = 1 - a;
-    displacement = (t) => Math.exp(-zeta * w0 * t) * (a * Math.exp(wd * t) + b * Math.exp(-wd * t));
+    // Keep exponents negative inside each exp() so large alpha*t never
+    // overflows Math.exp(wd * t) into 0 * Infinity = NaN.
+    displacement = (t) => a * Math.exp(r1 * t) + b * Math.exp(r2 * t);
+    const amp = Math.abs(a) + Math.abs(b);
+    upper = Math.min(MAX_DURATION, Math.max(0, Math.log(amp / SETTLE) / -r1));
   }
 
-  // Settling time: the envelope is e^(-zeta*w0*t), so solve it for SETTLE and
-  // then walk forward until the actual curve — which oscillates inside that
-  // envelope — agrees.
-  const decay = zeta * w0;
-  let duration = decay > 0 ? -Math.log(SETTLE) / decay : 1;
   const step = 1 / 240;
-  for (let t = duration; t < duration + 2; t += step) {
-    if (Math.abs(displacement(t)) < SETTLE) {
-      duration = t;
+  let duration = step;
+  for (let t = upper; t > 0; t -= step) {
+    if (Math.abs(displacement(t)) >= SETTLE) {
+      duration = Math.min(MAX_DURATION, t + step);
       break;
     }
   }
-  duration = Math.min(duration, 4);
 
   const points = [];
   for (let i = 0; i <= samples; i++) {
@@ -85,7 +104,7 @@ export function spring(config = {}) {
 
   return {
     easing: `linear(${points.join(', ')})`,
-    duration: Math.round(duration * 1000),
+    duration: Math.max(1, Math.round(duration * 1000)),
   };
 }
 

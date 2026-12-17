@@ -159,6 +159,34 @@ describe('glint / accessibility', () => {
     await waitFor(() => isRevealed(el), 1000, 'focus reveal');
     expect(opacityOf(el)).to.equal('1');
   });
+
+  it('reveals every pending ancestor when focus reaches nested reveals', async () => {
+    const host = mount(
+      `${TALL}<section data-reveal="fade"><div data-reveal="fade"><button>go</button></div></section>${TAIL}`,
+    );
+    const outer = host.querySelector('section');
+    const inner = outer.querySelector('div');
+    track(init());
+    await waitFor(() => outer.style.opacity === '0' && inner.style.opacity === '0', 1000, 'hidden');
+
+    host.querySelector('button').focus();
+    await waitFor(() => isRevealed(outer) && isRevealed(inner), 1000, 'nested focus reveal');
+    expect(opacityOf(outer)).to.equal('1');
+    expect(opacityOf(inner)).to.equal('1');
+  });
+
+  it('reveals an element immediately when focus lands during stagger delay', async () => {
+    const host = mount(
+      '<div data-reveal="fade" data-reveal-delay="5000"><button>go</button></div>',
+    );
+    const el = host.firstElementChild;
+    track(init());
+    await waitFor(() => el.getAnimations().length > 0, 1000, 'delayed animation');
+
+    host.querySelector('button').focus();
+    await waitFor(() => isRevealed(el), 1000, 'delayed focus reveal');
+    expect(opacityOf(el)).to.equal('1');
+  });
 });
 
 describe('glint / failure modes', () => {
@@ -209,6 +237,86 @@ describe('glint / failure modes', () => {
 
     await waitFor(() => isRevealed(later), 1500, 'ceiling for the later element');
     expect(opacityOf(later)).to.equal('1');
+  });
+
+  it('arms the ceiling for later content under a clip ancestor that already holds a pending element', async () => {
+    const host = mount(`
+      <div id="clip" style="height: 40px; overflow: hidden">
+        <div style="margin-top: 400px"><div data-reveal="fade" id="first">a</div></div>
+      </div>
+    `);
+    const controller = track(init({ timeout: 250 }));
+    const first = host.querySelector('#first');
+    await waitFor(() => first.style.opacity === '0', 1000, 'first hidden');
+
+    // Wait a tick so `#clip` has already reported intersecting, while `first` is
+    // still pending and keeping `#clip` in the watch map.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const second = document.createElement('div');
+    second.setAttribute('data-reveal', 'fade');
+    second.style.marginTop = '400px';
+    second.textContent = 'b';
+    host.querySelector('#clip').append(second);
+    controller.refresh();
+
+    await waitFor(() => isRevealed(second), 1500, 'ceiling for second unreachable element');
+    expect(opacityOf(second)).to.equal('1');
+  });
+
+  it('reveals content inside nested overflow:hidden containers', async () => {
+    const host = mount(`
+      <div style="height: 40px; overflow: hidden">
+        <div style="margin-top: 400px">
+          <div style="overflow: hidden">
+            <div data-reveal="fade">nested clipped</div>
+          </div>
+        </div>
+      </div>
+    `);
+    const el = host.querySelector('[data-reveal]');
+    track(init({ timeout: 120 }));
+
+    await waitFor(() => isRevealed(el), 1500, 'nested clipped reveal');
+    expect(opacityOf(el)).to.equal('1');
+  });
+
+  it('does not let the timeout fire for content slightly below the viewport', async () => {
+    const host = mount(
+      `<div style="height: 115vh"></div><div data-reveal="fade">near</div>${TAIL}`,
+    );
+    const el = host.querySelector('[data-reveal]');
+    track(init({ timeout: 100 }));
+
+    await waitFor(() => el.style.opacity === '0', 1000, 'hidden state');
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(isRevealed(el), 'still hidden until scrolled into view').to.equal(false);
+
+    scrollTo(el);
+    await waitFor(() => el.getAnimations().length > 0, 1000, 'plays entrance animation');
+    await settled(el);
+  });
+
+  it('does not arm off-screen elements early under body overflow-x:hidden or tall overflow wrappers', async () => {
+    const prevOverflow = document.body.style.overflowX;
+    document.body.style.overflowX = 'hidden';
+    try {
+      const host = mount(`
+        <section style="overflow: hidden">
+          <div style="height: 150vh"></div>
+          <div data-reveal="fade">below</div>
+        </section>
+        ${TAIL}
+      `);
+      const el = host.querySelector('[data-reveal]');
+      track(init({ timeout: 100 }));
+
+      await waitFor(() => el.style.opacity === '0', 1000, 'hidden state');
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      expect(isRevealed(el), 'wrapper did not arm below-the-fold child').to.equal(false);
+    } finally {
+      document.body.style.overflowX = prevOverflow;
+    }
   });
 
   it('does not let the timeout fire for content the reader simply has not reached', async () => {
@@ -380,6 +488,22 @@ describe('glint / failure modes', () => {
     expect(el.hasAttribute('data-glint-engine')).to.equal(false);
   });
 
+  it('settles animating and delayed elements on destroy() and revealAll()', async () => {
+    const host = mount('<div data-reveal="fade" data-reveal-delay="5000">in delay</div>');
+    const el = host.firstElementChild;
+    const controller = init();
+    await waitFor(() => el.getAnimations().length > 0, 1000, 'delayed animation');
+
+    // Still invisible while sitting in delay — destroy() must settle it cleanly
+    // so a Turbo cache snapshot never captures inline opacity: 0.
+    expect(controller.elements).to.include(el);
+    controller.destroy();
+    expect(isRevealed(el)).to.equal(true);
+    expect(el.style.opacity).to.equal('');
+    expect(opacityOf(el)).to.equal('1');
+    expect(el.hasAttribute('data-glint-engine')).to.equal(false);
+  });
+
   it('revealAll() is usable on its own as an error boundary', () => {
     const host = mount('<div data-reveal="fade" style="opacity: 0"></div>');
     revealAll(host);
@@ -483,6 +607,16 @@ describe('glint / custom elements that have not upgraded', () => {
     expect(opacityOf(el)).to.equal('1');
   });
 
+  it('releases an un-upgraded custom element inside display:none', async () => {
+    const tag = 'glint-test-hidden-ghost';
+    const host = mount(`<div style="display: none"><${tag} data-reveal="fade">x</${tag}></div>`);
+    const el = host.querySelector(tag);
+    track(init({ timeout: 120 }));
+
+    await waitFor(() => isRevealed(el), 1500, 'ceiling release inside display:none');
+    expect(el.getAttribute('style') ?? '', 'no inline residue').to.equal('');
+  });
+
   it('does not defer on a plain element wrapping un-upgraded children', async () => {
     const host = mount(
       `${TALL}<div data-reveal="fade"><glint-test-child>x</glint-test-child></div>${TAIL}`,
@@ -525,6 +659,25 @@ describe('glint / dynamic content', () => {
 
     await settled(added, 2000);
   });
+
+  it('isolates a malformed added element in observeMutations without dropping siblings', async () => {
+    const host = mount('<div id="slot"></div>');
+    track(init({ observeMutations: true }));
+
+    const bad = document.createElement('div');
+    bad.setAttribute('data-reveal', 'fade');
+    bad.setAttribute('data-reveal-margin', 'not-a-margin');
+
+    const good = document.createElement('div');
+    good.setAttribute('data-reveal', 'fade');
+
+    host.querySelector('#slot').append(bad, good);
+
+    await waitFor(() => isRevealed(bad), 1500, 'bad element rescued');
+    await settled(good, 2000);
+    expect(opacityOf(bad)).to.equal('1');
+    expect(opacityOf(good)).to.equal('1');
+  });
 });
 
 describe('glint / entries', () => {
@@ -535,6 +688,31 @@ describe('glint / entries', () => {
     const el = host.firstElementChild;
     track(initFull());
     expect(el.style.transform).to.equal('scale(0.92)');
+    await settled(el);
+  });
+
+  it('animates clipPath in WAAPI for wipe presets', async () => {
+    const host = mount('<div data-reveal="wipe-from-below" data-reveal-duration="400">wipe</div>');
+    const el = host.firstElementChild;
+    track(initFull());
+
+    await waitFor(() => el.getAnimations().length > 0, 1000, 'wipe animation');
+    const frames = el.getAnimations()[0].effect.getKeyframes();
+    expect(frames[0].clipPath).to.contain('100%');
+    expect(frames[frames.length - 1].clipPath).to.contain('inset(');
+    await settled(el);
+    expect(el.getAttribute('style') ?? '').to.equal('');
+  });
+
+  it('accepts CSS time strings and threshold words in init() options', async () => {
+    const host = mount('<div data-reveal="fade">timed</div>');
+    const el = host.firstElementChild;
+    track(init({ duration: '250ms', delay: '40ms', threshold: 'some' }));
+
+    await waitFor(() => el.getAnimations().length > 0, 1000, 'timed animation');
+    const timing = el.getAnimations()[0].effect.getTiming();
+    expect(timing.duration).to.equal(250);
+    expect(timing.delay).to.equal(40);
     await settled(el);
   });
 
