@@ -249,6 +249,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
   function reveal(el, { instant = false, extraDelay = 0 } = {}) {
     const record = records.get(el);
     if (!record || record.state === 'revealed') return;
+    clearDeferred(el);
 
     if (instant) {
       record.state = 'revealed';
@@ -286,6 +287,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
   function revealAll() {
     for (const el of [...pending]) {
       const record = records.get(el);
+      clearDeferred(el);
       if (record && record.state !== 'revealed') {
         record.state = 'revealed';
         revealNow(el);
@@ -306,6 +308,7 @@ export function createEngine(userOptions = {}, resolvePreset) {
   function release(el) {
     pending.delete(el);
     repeating.delete(el);
+    clearDeferred(el);
     const record = records.get(el);
     if (!record) return;
     if (record.state !== 'revealed') {
@@ -414,6 +417,108 @@ export function createEngine(userOptions = {}, resolvePreset) {
   const watching = new WeakMap();
   /** Targets currently intersecting the proximity observer. */
   const nearTargets = new WeakSet();
+  /**
+   * Elements peeking into a viewport edge dead zone (e.g. sitting below a hero
+   * inside the `-10%` bottom margin) that can still be scrolled cleanly into
+   * view. Holding them here instead of arming `timeout` stops content below
+   * the hero from revealing itself after 3s while the reader has not scrolled.
+   */
+  /** @type {Set<Element>} */
+  const deferred = new Set();
+  let scrollListening = false;
+  let scrollRaf = 0;
+
+  function stopScrollWatch() {
+    if (scrollRaf) {
+      win.cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
+    }
+    if (!scrollListening) return;
+    scrollListening = false;
+    win.removeEventListener('scroll', onScroll);
+    win.removeEventListener('resize', onScroll);
+  }
+
+  function clearDeferred(el) {
+    if (deferred.delete(el) && !deferred.size) stopScrollWatch();
+  }
+
+  function recheckDeferred() {
+    scrollRaf = 0;
+    if (destroyed || !deferred.size) {
+      stopScrollWatch();
+      return;
+    }
+    for (const el of [...deferred]) {
+      const record = records.get(el);
+      if (!record || record.state !== 'pending') {
+        deferred.delete(el);
+        continue;
+      }
+      if (!isReachableAtEdge(el, record)) {
+        deferred.delete(el);
+        armTimeout(el);
+      }
+    }
+    if (!deferred.size) stopScrollWatch();
+  }
+
+  function onScroll() {
+    if (!scrollRaf) scrollRaf = win.requestAnimationFrame(recheckDeferred);
+  }
+
+  function startScrollWatch() {
+    if (scrollListening || destroyed) return;
+    scrollListening = true;
+    win.addEventListener('scroll', onScroll, { passive: true });
+    win.addEventListener('resize', onScroll, { passive: true });
+  }
+
+  function isReachableAtEdge(el, record) {
+    if (
+      record.zeroBox ||
+      record.proximityTarget !== el ||
+      record.options.root ||
+      isUnupgradedCustomElement(el)
+    ) {
+      return false;
+    }
+
+    const box = el.getBoundingClientRect();
+    if (box.width === 0 && box.height === 0) return false;
+
+    const vh = win.innerHeight || root.clientHeight;
+    if (!(vh > 0)) return false;
+
+    // An element too tall to ever satisfy `threshold` inside the viewport is
+    // genuinely stuck — arm the ceiling rather than deferring it.
+    if (box.height * record.options.threshold >= vh * 0.75) return false;
+
+    const scrollY = win.scrollY ?? root.scrollTop ?? 0;
+    const scrollH = root.scrollHeight;
+    const remainingBelow = Math.max(0, scrollH - (scrollY + vh));
+    const remainingAbove = Math.max(0, scrollY);
+    const needed = Math.min(
+      vh * 0.4,
+      Math.max(vh * 0.15, box.height * record.options.threshold + vh * 0.15),
+    );
+
+    if (box.top >= vh * 0.5 && remainingBelow >= needed) return true;
+    if (box.bottom <= vh * 0.5 && remainingAbove >= needed) return true;
+    return false;
+  }
+
+  function armOrDefer(el) {
+    const record = records.get(el);
+    if (!record || record.timer || record.state !== 'pending') return;
+    if (isReachableAtEdge(el, record)) {
+      deferred.add(el);
+      startScrollWatch();
+      return;
+    }
+    clearDeferred(el);
+    armTimeout(el);
+  }
 
   /** Is the element in the viewport (and inside `rootEl`, if any) right now? */
   function onScreen(el, rootEl = null, box = el.getBoundingClientRect()) {
@@ -495,8 +600,8 @@ export function createEngine(userOptions = {}, resolvePreset) {
     group.add(el);
     // If another element already holds this target observed and it is already
     // on screen, IntersectionObserver will not re-fire `onNear` for the new
-    // member — arm the ceiling directly.
-    if (nearTargets.has(target)) armTimeout(el);
+    // member — arm (or defer) directly.
+    if (nearTargets.has(target)) armOrDefer(el);
   }
 
   function unwatchProximity(el, record) {
@@ -552,10 +657,13 @@ export function createEngine(userOptions = {}, resolvePreset) {
       if (!group) continue;
       if (entry.isIntersecting) {
         nearTargets.add(entry.target);
-        for (const el of group) armTimeout(el);
+        for (const el of group) armOrDefer(el);
       } else {
         nearTargets.delete(entry.target);
-        for (const el of group) disarmTimeout(el);
+        for (const el of group) {
+          clearDeferred(el);
+          disarmTimeout(el);
+        }
       }
     }
   }
@@ -1039,6 +1147,8 @@ export function createEngine(userOptions = {}, resolvePreset) {
   function destroy() {
     destroyed = true;
     LIVE.delete(stamp);
+    stopScrollWatch();
+    deferred.clear();
     for (const observer of observers.values()) observer.disconnect();
     for (const observer of proximity.values()) observer.disconnect();
     observers.clear();

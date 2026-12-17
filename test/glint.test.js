@@ -297,6 +297,33 @@ describe('glint / failure modes', () => {
     await settled(el);
   });
 
+  it('does not let the timeout fire for content peeking into the bottom -10% margin below a hero', async () => {
+    const host = mount(
+      `<div style="height: 95vh"></div><div data-reveal="fade" style="height: 120px">below hero</div>${TAIL}`,
+    );
+    const el = host.querySelector('[data-reveal]');
+    track(init({ timeout: 100 }));
+
+    await waitFor(() => el.style.opacity === '0', 1000, 'hidden state');
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(isRevealed(el), 'waits for scroll instead of popping after timeout').to.equal(false);
+
+    scrollTo(el);
+    await waitFor(() => el.getAnimations().length > 0, 1000, 'plays entrance on scroll');
+    await settled(el);
+  });
+
+  it('still reveals a bottom-of-page element trapped inside the bottom -10% margin', async () => {
+    const host = mount(
+      `<div style="height: 95vh"></div><div data-reveal="fade" style="height: 40px">footer</div>`,
+    );
+    const el = host.querySelector('[data-reveal]');
+    track(init({ timeout: 120 }));
+
+    await waitFor(() => isRevealed(el), 1500, 'bottom-of-page ceiling reveal');
+    expect(opacityOf(el)).to.equal('1');
+  });
+
   it('does not arm off-screen elements early under body overflow-x:hidden or tall overflow wrappers', async () => {
     const prevOverflow = document.body.style.overflowX;
     document.body.style.overflowX = 'hidden';
